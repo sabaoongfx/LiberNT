@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_LayeredHitTest(void);
+extern void func_LayeredNoAttributes(void);
 extern void func_LayeredWindowAlpha(void);
 extern void func_CallWndProcHookThread(void);
 extern void func_MinimizeSizeMessage(void);
@@ -211,6 +212,7 @@ extern void func_wsprintfApi(void);
 const struct test winetest_testlist[] =
 {
     { "LayeredHitTest", func_LayeredHitTest },
+    { "LayeredNoAttributes", func_LayeredNoAttributes },
     { "LayeredWindowAlpha", func_LayeredWindowAlpha },
     { "CallWndProcHookThread", func_CallWndProcHookThread },
     { "MinimizeSizeMessage", func_MinimizeSizeMessage },
