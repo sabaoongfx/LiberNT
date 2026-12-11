@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Tests that a shown layered window is not drawn before SetLayeredWindowAttributes
- *              or UpdateLayeredWindow gives it a picture
+ * PURPOSE:     Tests that a layered window shown before SetLayeredWindowAttributes or UpdateLayeredWindow
+ *              is not drawn, and that a visible window which becomes layered keeps its pixels
  * COPYRIGHT:   Copyright 2026 Sabaoon <sabaoongfx@gmail.com>
  */
 
@@ -11,20 +11,31 @@
 #define LN_BACK_CLASS  L"LayeredNoAttributesBack"
 #define LN_LAYER_CLASS L"LayeredNoAttributesLayer"
 
-static void PumpFor(DWORD Ms)
+/* Waits until the screen shows what has been drawn: paints any pending update, handles queued
+ * messages, then waits for the compositor to present */
+static void WaitForScreen(HWND hWnd)
 {
-    DWORD End = GetTickCount() + Ms;
+    HRESULT (WINAPI *pDwmFlush)(VOID) = NULL;
+    HMODULE Dwm;
     MSG Msg;
+    HRESULT hr;
 
-    for (;;)
+    if (hWnd)
+        UpdateWindow(hWnd);
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Msg);
+    GdiFlush();
+
+    Dwm = LoadLibraryW(L"dwmapi.dll");
+    if (Dwm)
+        pDwmFlush = (PVOID)GetProcAddress(Dwm, "DwmFlush");
+    if (pDwmFlush)
     {
-        DWORD Now = GetTickCount();
-        if ((LONG)(End - Now) <= 0)
-            break;
-        MsgWaitForMultipleObjects(0, NULL, FALSE, End - Now, QS_ALLINPUT);
-        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&Msg);
+        hr = pDwmFlush();
+        ok(hr == S_OK || hr == DWM_E_COMPOSITIONDISABLED, "DwmFlush returned %#lx\n", hr);
     }
+    if (Dwm)
+        FreeLibrary(Dwm);
 }
 
 static COLORREF ScreenPixel(int x, int y)
@@ -69,8 +80,7 @@ START_TEST(LayeredNoAttributes)
     ok(Back != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
     if (!Back)
         return;
-    UpdateWindow(Back);
-    PumpFor(700);
+    WaitForScreen(Back);
 
     Color = ScreenPixel(x, y);
     if (!IsWhite(Color))
@@ -80,6 +90,7 @@ START_TEST(LayeredNoAttributes)
         return;
     }
 
+    /* A layered window that has never had a picture */
     Layer = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                             LN_LAYER_CLASS, L"", WS_POPUP, 120, 120, 100, 100,
                             NULL, NULL, GetModuleHandleW(NULL), NULL);
@@ -91,8 +102,7 @@ START_TEST(LayeredNoAttributes)
     }
 
     ShowWindow(Layer, SW_SHOWNA);
-    UpdateWindow(Layer);
-    PumpFor(700);
+    WaitForScreen(Layer);
     ok(IsWindowVisible(Layer), "The layered window is not visible\n");
     ok(!GetLayeredWindowAttributes(Layer, &Key, &Alpha, &Flags),
        "GetLayeredWindowAttributes succeeded before any attributes were set\n");
@@ -101,29 +111,35 @@ START_TEST(LayeredNoAttributes)
 
     ok(SetLayeredWindowAttributes(Layer, 0, 255, LWA_ALPHA), "SetLayeredWindowAttributes failed with %lu\n",
        GetLastError());
-    PumpFor(700);
+    WaitForScreen(Layer);
     Color = ScreenPixel(x, y);
     ok(IsBlack(Color), "The layered window with alpha 255 was not drawn (pixel %06lx)\n", Color);
     DestroyWindow(Layer);
+    WaitForScreen(Back);
 
+    /* A visible, drawn window that becomes layered without attributes */
     Layer = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                             LN_LAYER_CLASS, L"", WS_POPUP | WS_VISIBLE, 120, 120, 100, 100,
                             NULL, NULL, GetModuleHandleW(NULL), NULL);
     ok(Layer != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
     if (Layer)
     {
-        UpdateWindow(Layer);
-        PumpFor(700);
+        WaitForScreen(Layer);
         Color = ScreenPixel(x, y);
         ok(IsBlack(Color), "The plain window was not drawn (pixel %06lx)\n", Color);
 
         SetWindowLongW(Layer, GWL_EXSTYLE, GetWindowLongW(Layer, GWL_EXSTYLE) | WS_EX_LAYERED);
-        PumpFor(700);
+        WaitForScreen(Layer);
+        ok(!GetLayeredWindowAttributes(Layer, &Key, &Alpha, &Flags),
+           "GetLayeredWindowAttributes succeeded on the window that became layered\n");
+        Color = ScreenPixel(x, y);
+        ok(IsBlack(Color), "The window that became layered without attributes lost its pixels (pixel %06lx)\n",
+           Color);
 
         SetWindowLongW(Layer, GWL_EXSTYLE, GetWindowLongW(Layer, GWL_EXSTYLE) & ~WS_EX_LAYERED);
-        PumpFor(700);
+        WaitForScreen(Layer);
         Color = ScreenPixel(x, y);
-        ok(IsBlack(Color), "The window is not drawn again after it stopped being layered (pixel %06lx)\n", Color);
+        ok(IsBlack(Color), "The window is not drawn after it stopped being layered (pixel %06lx)\n", Color);
         DestroyWindow(Layer);
     }
 
