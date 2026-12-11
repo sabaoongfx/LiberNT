@@ -2255,6 +2255,7 @@ co_WinPosActivateEntry(PWND Window)
 {
    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
 
+   /* FIXME: on Windows 11 the foreground does not stay put for a no-activate window of the calling thread */
    /* Handing the foreground to its thread would leave no window active */
    if (Window->ExStyle & WS_EX_NOACTIVATE)
       return;
