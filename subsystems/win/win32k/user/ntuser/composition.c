@@ -62,6 +62,7 @@ typedef struct _REDIRECT_ENTRY
     ULONG        PulledGeneration;
     BOOL         Minimized;
     BOOL         Maximized;
+    BOOL         KeepsPicture;
     BOOL         MinRectValid;
     RECTL        MinRect;
     RECTL        RestoreClient;
@@ -2863,6 +2864,21 @@ IntCompositionDamageWindow(_In_opt_ PWND Wnd)
 }
 
 VOID
+IntCompositionOnLayeredStyleChange(_In_ PWND Wnd)
+{
+    REDIRECT_ENTRY *e;
+
+    ASSERT(Wnd != NULL);
+    e = IntCompositionFind(Wnd);
+    if (e == NULL)
+        return;
+
+    e->KeepsPicture = (Wnd->ExStyle & WS_EX_LAYERED) != 0 &&
+                      (Wnd->style & WS_VISIBLE) != 0 &&
+                      e->Redirect.psurf != NULL;
+}
+
+VOID
 IntCompositionDamageWindowMetadata(_In_opt_ PWND Wnd)
 {
     REDIRECT_ENTRY *e;
@@ -3933,7 +3949,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         if (e == NULL)
             continue;
         /* A layered window has no picture until its attributes are set or it is updated */
-        if (w->ExStyle & WS_EX_LAYERED)
+        if ((w->ExStyle & WS_EX_LAYERED) && !e->KeepsPicture)
         {
             BYTE LayerAlpha;
             COLORREF LayerKey;

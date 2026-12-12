@@ -191,6 +191,7 @@ VOID IntCompositionPrepareScreenRead(_In_opt_ HDC hDC);
 VOID IntCompositionScreenReadServed(_In_ ULONG Request);
 VOID IntCompositionAnimateMove(_In_opt_ PWND Wnd, _In_opt_ const RECTL *From);
 VOID IntCompositionDamageWindowMetadata(_In_opt_ PWND Wnd);
+VOID IntCompositionOnLayeredStyleChange(_In_ PWND Wnd);
 BOOLEAN IntCompositionIsFrameAtom(_In_ ATOM Atom);
 
 /* Damage from the GDI blit path (DC_vFinishBlit): a backing surface was drawn
