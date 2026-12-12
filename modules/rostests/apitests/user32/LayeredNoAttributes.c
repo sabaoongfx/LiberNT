@@ -45,6 +45,33 @@ static BOOL IsBlack(COLORREF Color)
     return Color != CLR_INVALID && GetRValue(Color) < 40 && GetGValue(Color) < 40 && GetBValue(Color) < 40;
 }
 
+static void Recompose(HWND Back)
+{
+    HWND Cover;
+
+    Cover = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, LN_BACK_CLASS, L"",
+                            WS_POPUP | WS_VISIBLE, 120, 120, 100, 100, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Cover != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    if (Cover)
+    {
+        Settle(Cover);
+        DestroyWindow(Cover);
+    }
+    RedrawWindow(Back, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME);
+    Settle(Back);
+}
+
+static void FillCenter(HWND hWnd, COLORREF Color)
+{
+    HDC hdc = GetDC(hWnd);
+    int i, j;
+
+    for (i = 20; i < 45; i++)
+        for (j = 20; j < 45; j++)
+            SetPixel(hdc, i, j, Color);
+    ReleaseDC(hWnd, hdc);
+}
+
 START_TEST(LayeredNoAttributes)
 {
     WNDCLASSW Class;
@@ -129,11 +156,42 @@ START_TEST(LayeredNoAttributes)
         Settle(Back);
         Color = ScreenPixel(x, y);
         ok(IsBlack(Color), "The window that became layered without attributes is not drawn (pixel %06lx)\n", Color);
+        Recompose(Back);
+        Color = ScreenPixel(x, y);
+        ok(IsBlack(Color), "The window that became layered is lost on recomposition (pixel %06lx)\n", Color);
+        FillCenter(Layer, RGB(0, 255, 0));
+        Settle(Back);
+        Color = ScreenPixel(x, y);
+        ok(Color == RGB(0, 255, 0), "New painting of the window that became layered is not drawn (pixel %06lx)\n",
+           Color);
+        ShowWindow(Layer, SW_HIDE);
+        Settle(Back);
+        ShowWindow(Layer, SW_SHOWNA);
+        UpdateWindow(Layer);
+        Recompose(Back);
+        Color = ScreenPixel(x, y);
+        ok(IsBlack(Color), "The window that became layered is not drawn after it was shown again (pixel %06lx)\n",
+           Color);
 
         SetWindowLongW(Layer, GWL_EXSTYLE, GetWindowLongW(Layer, GWL_EXSTYLE) & ~WS_EX_LAYERED);
         Settle(Back);
         Color = ScreenPixel(x, y);
         ok(IsBlack(Color), "The window is not drawn again after it stopped being layered (pixel %06lx)\n", Color);
+        DestroyWindow(Layer);
+    }
+
+    Layer = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                            LN_LAYER_CLASS, L"", WS_POPUP | WS_VISIBLE, 120, 120, 100, 100,
+                            NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Layer != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    if (Layer)
+    {
+        SetWindowLongW(Layer, GWL_EXSTYLE, GetWindowLongW(Layer, GWL_EXSTYLE) & ~WS_EX_LAYERED);
+        RedrawWindow(Layer, NULL, NULL, RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+        UpdateWindow(Layer);
+        Settle(Back);
+        Color = ScreenPixel(x, y);
+        ok(IsBlack(Color), "The redrawn window is not drawn after it stopped being layered (pixel %06lx)\n", Color);
         DestroyWindow(Layer);
     }
 
