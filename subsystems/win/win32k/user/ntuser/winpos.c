@@ -2255,6 +2255,14 @@ co_WinPosActivateEntry(PWND Window)
 {
    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
 
+   /* A background thread activates its own no-activate window only within its queue */
+   if ((Window->ExStyle & WS_EX_NOACTIVATE) && pti->MessageQueue != gpqForeground)
+   {
+      if (Window->head.pti->MessageQueue == pti->MessageQueue && !(Window->state & WNDS_BEINGACTIVATED))
+         co_IntSetActiveWindow(Window, FALSE, TRUE, FALSE);
+      return;
+   }
+
    if ( pti->MessageQueue->spwndActive != Window ||
         pti->MessageQueue != gpqForeground )
    {
