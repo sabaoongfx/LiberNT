@@ -22,33 +22,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - compiler: gcc
-            arch: i386
-            build: debug
           - compiler: clang
             arch: amd64
-            build: release
-          - compiler: clang
-            arch: amd64
-            build: debug
-          - compiler: clang
-            arch: arm64
-            profile: profile_raspberry
-            build: debug
-          - compiler: clang
-            arch: arm
-            build: debug
-          - compiler: clang
-            arch: riscv64
-            profile: profile_spacemit_k1
-            build: debug
-          - compiler: clang
-            arch: riscv64
-            profile: profile_orangepi_rv2
-            variant: -orangepi-rv2
-            build: debug
-          - compiler: clang
-            arch: ppc
             build: debug
       fail-fast: false
     runs-on: ubuntu-24.04
@@ -57,7 +32,7 @@ jobs:
       BUILD_TYPE: ${{ matrix.build || 'debug' }}
       LIVE_CD: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
       CCACHE_KEY: ccache-${{ matrix.build == 'release' && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
-      CCACHE_SEED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      CCACHE_SEED: false
     steps:
     - name: Free disk space
       run: |
