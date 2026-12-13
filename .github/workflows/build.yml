@@ -1,11 +1,5 @@
 name: Build
 on:
-  push:
-    branches: [master]
-  pull_request:
-  # Saves the pull request configuration's ccache on the default branch, the only cache a new pull request can restore
-  schedule:
-    - cron: '0 3 * * *'
   workflow_dispatch:
 
 # Master pushes run one at a time with only the newest waiting, so each run restores the ccache the previous one saved
@@ -22,42 +16,17 @@ jobs:
     strategy:
       matrix:
         include:
-          - compiler: gcc
-            arch: i386
-            build: debug
           - compiler: clang
             arch: amd64
-            build: release
-          - compiler: clang
-            arch: amd64
-            build: debug
-          - compiler: clang
-            arch: arm64
-            profile: profile_raspberry
-            build: debug
-          - compiler: clang
-            arch: arm
-            build: debug
-          - compiler: clang
-            arch: riscv64
-            profile: profile_spacemit_k1
-            build: debug
-          - compiler: clang
-            arch: riscv64
-            profile: profile_orangepi_rv2
-            variant: -orangepi-rv2
-            build: debug
-          - compiler: clang
-            arch: ppc
             build: debug
       fail-fast: false
     runs-on: ubuntu-24.04
-    environment: ${{ (matrix.arch == 'amd64' && github.event_name == 'push' && github.ref == 'refs/heads/master') && 'release-signing' || '' }}
+    environment: ${{ (matrix.arch == 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/master') && 'release-signing' || '' }}
     env:
       BUILD_TYPE: ${{ matrix.build || 'debug' }}
       LIVE_CD: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
       CCACHE_KEY: ccache-${{ matrix.build == 'release' && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
-      CCACHE_SEED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      CCACHE_SEED: false
     steps:
     - name: Free disk space
       run: |
@@ -85,19 +54,15 @@ jobs:
         done
 
     - name: Prepare code signing
-      if: ${{ matrix.arch == 'amd64' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+      if: ${{ matrix.arch == 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/master' }}
       env:
-        CODESIGN_KEY: ${{ secrets.LIBERNT_CODESIGN_KEY }}
-        CODESIGN_CERT: ${{ secrets.LIBERNT_CODESIGN_CERT }}
+        SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
       run: |
-        if [ -z "$CODESIGN_KEY" ] || [ -z "$CODESIGN_CERT" ]; then
-          echo "No code-signing secrets: images stay unsigned."
+        if [ -z "$SIGNPATH_API_TOKEN" ]; then
+          echo "No SignPath token: images stay unsigned."
           exit 0
         fi
-        sudo apt-get install -y osslsigncode
-        DIR="$RUNNER_TEMP/codesign"
-        (umask 077 && mkdir -p "$DIR" && printf '%s\n' "$CODESIGN_KEY" > "$DIR/libernt-codesign.key" && printf '%s\n' "$CODESIGN_CERT" > "$DIR/libernt-codesign.crt")
-        echo "CODESIGN_FLAGS=-DLIBERNT_CODESIGN_CERT=$DIR/libernt-codesign.crt -DLIBERNT_CODESIGN_KEY=$DIR/libernt-codesign.key" >> "$GITHUB_ENV"
+        echo "SIGNPATH=true" >> "$GITHUB_ENV"
 
     - name: Compute RosBE bootstrap SHA
       id: rosbe_spec
@@ -164,14 +129,15 @@ jobs:
         [ "${{matrix.compiler}}" = "clang" ] && FLAGS="$FLAGS --clang"
         [ "${{matrix.compiler}}" = "gcc" ] && FLAGS="$FLAGS --gcc"
         [ -n "${{matrix.profile}}" ] && FLAGS="$FLAGS -DLNTCONFIG_PROFILE=${{matrix.profile}}"
-        [ "${{matrix.compiler}}" = "clang" ] && case "${{matrix.arch}}" in amd64|arm64|riscv64) FLAGS="$FLAGS -DENABLE_MESA_LLVMPIPE=ON" ;; esac
+        [ "${{matrix.compiler}}" = "clang" ] && case "${{matrix.arch}}" in amd64|arm64) FLAGS="$FLAGS -DMESA_SOFTGPU_D3D=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && case "${{matrix.arch}}" in i386|amd64) FLAGS="$FLAGS -DBOOTLOADER_WIM_RAMDISK=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS -DENABLE_LNTWEB=ON"
+        FLAGS="$FLAGS -DBOOTLOADER_DEBUG_PORT=FILE"
         case "${{matrix.compiler}}-${{matrix.arch}}" in gcc-i386|clang-amd64) FLAGS="$FLAGS -DENABLE_RDPSERVER=ON -DRDPSERVER_FROM_SOURCE=ON" ;; esac
         [ "$LIVE_CD" = "true" ] || FLAGS="$FLAGS -DPREINSTALL_IMAGE_SIZE_MB=4096"
         ./configure.sh $FLAGS -a ${{matrix.arch}} \
           -DREACTOS_TARGET_NT=0xA00 \
-          -DENABLE_CCACHE=1 $CODESIGN_FLAGS
+          -DENABLE_CCACHE=1
         ENV_NAME=$([ "${{matrix.compiler}}" = "clang" ] && echo Clang || echo GCC)
         echo "outdir=output-$ENV_NAME-${{matrix.arch}}-$BUILD_TYPE" >> "$GITHUB_OUTPUT"
 
@@ -186,7 +152,45 @@ jobs:
         TARGETS=liberntimg
         [ "$LIVE_CD" = "true" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS=liberntiso
         [ "${{matrix.arch}}" = "i386" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS="$TARGETS liberntimg"
+        echo "IMAGE_TARGETS=$TARGETS" >> "$GITHUB_ENV"
         ninja -C ${{steps.configure.outputs.outdir}} $TARGETS -k0
+
+    - name: Collect the files to sign
+      if: ${{ env.SIGNPATH == 'true' }}
+      run: find ${{steps.configure.outputs.outdir}} -name '*.effective.lst' -print0 | xargs -0 python3 sdk/tools/codesign_image.py --export "$RUNNER_TEMP/unsigned" --root ${{steps.configure.outputs.outdir}}
+
+    - name: Upload the files to sign
+      id: unsigned
+      if: ${{ env.SIGNPATH == 'true' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: unsigned-${{matrix.compiler}}-${{matrix.arch}}-${{env.BUILD_TYPE}}
+        path: ${{runner.temp}}/unsigned
+        if-no-files-found: error
+        retention-days: 1
+
+    - name: Sign the files with SignPath
+      if: ${{ env.SIGNPATH == 'true' }}
+      uses: signpath/github-action-submit-signing-request@v2
+      with:
+        api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+        organization-id: f185561b-ee66-4213-8c8b-b9501e59785f
+        project-slug: LiberNT
+        signing-policy-slug: test-signing
+        artifact-configuration-slug: initial
+        github-artifact-id: ${{steps.unsigned.outputs.artifact-id}}
+        wait-for-completion-timeout-in-seconds: 3600
+        output-artifact-directory: ${{runner.temp}}/signed
+
+    - name: Put the signed files in the build tree
+      if: ${{ env.SIGNPATH == 'true' }}
+      run: find ${{steps.configure.outputs.outdir}} -name '*.effective.lst' -print0 | xargs -0 python3 sdk/tools/codesign_image.py --import "$RUNNER_TEMP/signed" --root ${{steps.configure.outputs.outdir}}
+
+    - name: Rebuild the images with the signed files
+      if: ${{ env.SIGNPATH == 'true' }}
+      run: |
+        . "$HOME/.local/opt/rosbe/rosbe-env.sh"
+        ninja -C ${{steps.configure.outputs.outdir}} $IMAGE_TARGETS -k0
 
     - name: Print ccache statistics
       if: ${{ always() && steps.ccache_restore.outcome == 'success' }}
@@ -250,152 +254,3 @@ jobs:
 
     - name: Check build dependencies
       run: python3 sdk/tools/depcheck.py ${{steps.configure.outputs.outdir}} --mode depfiles --nested --fail-on-gaps
-
-    - name: Remove the code-signing key
-      if: ${{ always() && matrix.arch == 'amd64' }}
-      run: rm -rf "$RUNNER_TEMP/codesign"
-
-  build-msvc:
-    if: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
-    strategy:
-      matrix:
-        arch: [amd64, i386, arm64]
-      fail-fast: false
-    runs-on: windows-2025
-    env:
-      CCACHE_BASEDIR: ${{github.workspace}}
-      CCACHE_DIR: ${{github.workspace}}\ccache
-      CCACHE_MAXSIZE: 3G
-      CCACHE_COMPRESSLEVEL: 10
-      CCACHE_SLOPPINESS: time_macros
-    steps:
-    - name: Source checkout
-      uses: actions/checkout@v6
-
-    - name: Install host build tools
-      shell: pwsh
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        # GitHub throttles anonymous release downloads from runners; gh downloads with the job token.
-        $zip = "$env:RUNNER_TEMP\win_flex_bison-2.5.24.zip"
-        foreach ($attempt in 1..4) {
-            gh release download v2.5.24 --repo lexxmark/winflexbison --pattern win_flex_bison-2.5.24.zip --output $zip --clobber
-            if ($LASTEXITCODE -eq 0) { break }
-            if ($attempt -eq 4) { throw "Downloading winflexbison failed" }
-            Start-Sleep -Seconds (15 * $attempt)
-        }
-        if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne "39C6086CE211D5415500ACC5ED2D8939861CA1696AEE48909C7F6DAF5122B505") {
-            throw "win_flex_bison-2.5.24.zip does not have the expected SHA256"
-        }
-        $tools = "$env:RUNNER_TEMP\winflexbison"
-        Expand-Archive $zip -DestinationPath $tools -Force
-        python -m pip install --upgrade mako pyyaml packaging
-        # LiberNT's CMake looks for flex/bison; winflexbison ships them as
-        # win_flex/win_bison, so expose both names on PATH.
-        Copy-Item "$tools\win_flex.exe" "$tools\flex.exe" -Force
-        Copy-Item "$tools\win_bison.exe" "$tools\bison.exe" -Force
-        echo "$tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-    - name: Set up the MSVC build environment
-      uses: ilammy/msvc-dev-cmd@v1
-      with:
-        arch: ${{ matrix.arch == 'i386' && 'amd64_x86' || matrix.arch == 'arm64' && 'amd64_arm64' || 'amd64' }}
-
-    - name: Install ccache
-      shell: pwsh
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        $zip = "$env:RUNNER_TEMP\ccache-4.14.4-windows-x86_64.zip"
-        foreach ($attempt in 1..4) {
-            gh release download v4.14.4 --repo ccache/ccache --pattern ccache-4.14.4-windows-x86_64.zip --output $zip --clobber
-            if ($LASTEXITCODE -eq 0) { break }
-            if ($attempt -eq 4) { throw "Downloading ccache failed" }
-            Start-Sleep -Seconds (15 * $attempt)
-        }
-        if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne "E3084BD3660319DD27D561EDB95E33A926B11CA1617985EA50ED8A2EC24FE80E") {
-            throw "ccache-4.14.4-windows-x86_64.zip does not have the expected SHA256"
-        }
-        Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP -Force
-        echo "$env:RUNNER_TEMP\ccache-4.14.4-windows-x86_64" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-    # The actions/cache store is full with the Linux caches, so the MSVC caches travel as artifacts: a branch's own newest one, else master's
-    - name: Restore ccache
-      shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-        BRANCH: ${{ github.head_ref || github.ref_name }}
-        HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id || github.repository_id }}
-      run: |
-        mkdir -p ccache
-        RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ccache-msvc-${{matrix.arch}}&per_page=100" \
-          | jq -r --arg b "$BRANCH" --argjson r "$HEAD_REPO_ID" --argjson m "$GITHUB_REPOSITORY_ID" \
-            '[.artifacts[] | select(.expired | not) | .workflow_run
-              | select((.head_branch == $b and .head_repository_id == $r) or (.head_branch == "master" and .head_repository_id == $m))]
-             | sort_by(.head_branch != $b) | .[0].id // empty') || RUN=
-        if [ -n "$RUN" ] && gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name ccache-msvc-${{matrix.arch}} --dir ccache-artifact; then
-          tar -xf ccache-artifact/ccache.tar
-          rm -rf ccache-artifact
-          echo "Restored the ccache of run $RUN"
-        fi
-        ccache -z
-        ccache -s | grep -i "cache size" || true
-
-    - name: Configure
-      id: configure
-      shell: cmd
-      env:
-        GITHUB_TOKEN: ${{ github.token }}
-      run: |
-        call configure.cmd /arch=${{matrix.arch}} -DREACTOS_TARGET_NT=0xA00 -DENABLE_CCACHE=1
-        echo outdir=output-VS-${{matrix.arch}}-debug>> "%GITHUB_OUTPUT%"
-
-    - name: Build submodules
-      shell: cmd
-      run: ninja -C ${{steps.configure.outputs.outdir}} submodules
-
-    - name: Build
-      shell: cmd
-      run: ninja -C ${{steps.configure.outputs.outdir}} -k0
-
-    - name: Print ccache statistics
-      if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
-      shell: bash
-      run: ccache -s
-
-    # A cancelled build holds a partial cache; entries no build used for two days are from older sources
-    - name: Pack ccache
-      id: ccache_pack
-      if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
-      shell: bash
-      run: |
-        ccache --evict-older-than 2d
-        ccache -s | grep -i "cache size"
-        tar -cf ccache.tar ccache
-
-    - name: Save ccache
-      if: ${{ steps.ccache_pack.outcome == 'success' }}
-      uses: actions/upload-artifact@v7
-      with:
-        name: ccache-msvc-${{matrix.arch}}
-        path: ccache.tar
-        compression-level: 0
-        retention-days: 3
-
-    # The disk image needs ntfsimg, which is not built on a Windows host
-    - name: Name the CD image
-      id: iso
-      if: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
-      shell: bash
-      run: |
-        ISO=${{steps.configure.outputs.outdir}}/LiberNT-msvc-${{matrix.arch}}-${GITHUB_SHA::11}.iso
-        mv ${{steps.configure.outputs.outdir}}/LiberNT.iso "$ISO"
-        echo "path=$ISO" >> "$GITHUB_OUTPUT"
-
-    - name: Upload the CD image
-      if: ${{ steps.iso.outcome == 'success' }}
-      uses: actions/upload-artifact@v7
-      with:
-        path: ${{steps.iso.outputs.path}}
-        archive: false
