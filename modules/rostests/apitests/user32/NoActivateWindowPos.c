@@ -320,6 +320,61 @@ static void CheckActivationCall(const NA_CASE *Case, PCSTR Name, NA_CALL Call)
     Drain();
 }
 
+static HWND CreateStacked(DWORD ExStyle)
+{
+    HWND hWnd = CreateWindowExW(ExStyle | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, NA_HELPER_CLASS, L"",
+                                WS_POPUP | WS_VISIBLE, 120, 120, 100, 100,
+                                NULL, NULL, GetModuleHandleW(NULL), NULL);
+
+    ok(hWnd != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    Drain();
+    return hWnd;
+}
+
+static BOOL IsAbove(HWND hWnd, HWND Below)
+{
+    HWND Walk;
+
+    for (Walk = GetWindow(Below, GW_HWNDPREV); Walk; Walk = GetWindow(Walk, GW_HWNDPREV))
+    {
+        if (Walk == hWnd)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void CheckNextActive(DWORD BottomStyle, DWORD TopStyle, BOOL Hide, PCSTR Name)
+{
+    HWND Bottom, Middle, Top;
+
+    if (!TakeForeground())
+    {
+        skip("%s: the test window could not take the foreground\n", Name);
+        return;
+    }
+
+    Bottom = CreateStacked(BottomStyle);
+    Middle = CreateStacked(WS_EX_NOACTIVATE);
+    Top = CreateStacked(TopStyle);
+    ok(GetForegroundWindow() == Top, "%s: the foreground window is %p, expected %p\n",
+       Name, GetForegroundWindow(), Top);
+    if (Hide)
+        ShowWindow(Top, SW_HIDE);
+    else
+        DestroyWindow(Top);
+    Drain();
+    ok(GetForegroundWindow() == Middle, "%s: the foreground window is %p, expected %p\n",
+       Name, GetForegroundWindow(), Middle);
+    ok(GetActiveWindow() == Middle, "%s: the active window is %p, expected %p\n",
+       Name, GetActiveWindow(), Middle);
+    ok(IsAbove(Middle, Bottom), "%s: the next window went below the bottom window\n", Name);
+    if (Hide)
+        DestroyWindow(Top);
+    DestroyWindow(Middle);
+    DestroyWindow(Bottom);
+    Drain();
+}
+
 START_TEST(NoActivateWindowPos)
 {
     static const NA_CASE LayeredTransition =
@@ -362,6 +417,10 @@ START_TEST(NoActivateWindowPos)
     CheckActivationCall(&PlainNoActivate, "SetFocus, no-activate", CallSetFocus);
     CheckActivationCall(&PlainNoActivate, "ShowWindow, no-activate", CallShowWindow);
     CheckActivationCall(&PlainNoActivate, "visible creation, no-activate", CallCreateVisible);
+
+    CheckNextActive(0, 0, FALSE, "destroy above a no-activate window");
+    CheckNextActive(WS_EX_NOACTIVATE, WS_EX_NOACTIVATE, FALSE, "destroy, all no-activate");
+    CheckNextActive(0, WS_EX_NOACTIVATE, TRUE, "hide above a no-activate window");
 
     DestroyWindow(g_Main);
     CloseHandle(g_Ready);
