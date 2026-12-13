@@ -385,7 +385,6 @@ BOOL FASTCALL can_activate_window( PWND Wnd OPTIONAL)
     if (!(style & WS_VISIBLE)) return FALSE;
     if (style & WS_MINIMIZE) return FALSE;
     if ((style & (WS_POPUP|WS_CHILD)) == WS_CHILD) return FALSE;
-    if (Wnd->ExStyle & WS_EX_NOACTIVATE) return FALSE;
     return TRUE;
     /* FIXME: This window could be disable because the child that closed
               was a popup. */
@@ -2310,6 +2309,14 @@ static VOID FASTCALL
 co_WinPosActivateEntry(PWND Window)
 {
    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+
+   /* A background thread activates its own no-activate window only within its queue */
+   if ((Window->ExStyle & WS_EX_NOACTIVATE) && pti->MessageQueue != gpqForeground)
+   {
+      if (Window->head.pti->MessageQueue == pti->MessageQueue && !(Window->state & WNDS_BEINGACTIVATED))
+         co_IntSetActiveWindow(Window, FALSE, TRUE, FALSE);
+      return;
+   }
 
    if ( pti->MessageQueue->spwndActive != Window ||
         pti->MessageQueue != gpqForeground )

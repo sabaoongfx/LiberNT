@@ -5,6 +5,7 @@ list(APPEND SOURCE
     LayeredHitTest.c
     LayeredNoAttributes.c
     LayeredWindowAlpha.c
+    NoActivateWindowPos.c
     TouchProximity.c
     AltTabHook.c
     AnimatedCursor.c
