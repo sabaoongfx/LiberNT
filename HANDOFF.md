@@ -20,7 +20,7 @@ This branch holds notes only. Do not merge it.
 | Resolve the conflicts with master (DWM test registration, `ntuser/window.c`) | Merged master `4502bfd4ca9` locally (`82e61503e6f`), tested. Not pushed |
 | `layered_flush.c`: check the brush and the client rectangle before drawing | Done in `7de83c77c12` |
 | Stop the dependent assertion if `SetLayeredWindowAttributes` fails | Done in `7de83c77c12` |
-| Give `layered_flush` results on Windows 11, master and the rebased candidate | Candidate done, master baseline running, Windows 11 not run |
+| Give `layered_flush` results on Windows 11, master and the rebased candidate | Candidate done, master baseline and Windows 11 not run yet |
 
 `7de83c77c12` checks each draw step in `FlushDraw` (brush, client rectangle, DC, `FillRect`). A failed draw or
 `SetLayeredWindowAttributes` skips the `DwmFlush` assertion that depends on it, and a failed `RegisterClassW`
@@ -41,7 +41,7 @@ Runs, amd64, native QEMU/KVM on Linux (failures of checks run):
 | fix, before the first merge | 0 of 9 | 0 of 41 |
 | fix, after the merge with `2070f101e3a` (pushed) | 0 of 9 | 0 of 41 |
 | after the merge with `dba8c1a07a6` (`16761c0f765`) | not run: boot hung | not run |
-| master `4502bfd4ca9`, CI image of run 49268057579, unpatched | running | running |
+| master `4502bfd4ca9`, CI image of run 49268057579, unpatched | not run yet | not run yet |
 | after the merge with `4502bfd4ca9` (`82e61503e6f`), clang debug | 0 of 9 | 0 of 224, 1 skipped |
 | Windows 11 | not run | not recorded here |
 
