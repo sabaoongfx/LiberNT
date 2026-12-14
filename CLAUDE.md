@@ -1,6 +1,6 @@
 @AGENTS.md
 
-## Building and testing on this machine
+## Building and testing on the Windows 11 machine
 
 Local notes, verified on 2026-12-12.
 
@@ -13,3 +13,13 @@ Local notes, verified on 2026-12-12.
 - `scripts/vm_monitor.py` forwards to `~/reactos-scripts/vm_monitor.py`, which is not on this machine. `cppcheck` is not installed either.
 - Windows 11 baseline: copy `user32_apitest.exe` out of WSL and run it natively with the test name. `NoActivateWindowPos` skips when it cannot take the foreground; rerun it while the desktop is idle.
 - GitHub Actions is enabled on the `sabaoongfx/LiberNT` fork (checked 2026-12-13). A `workflow_dispatch` run of `build.yml` only seeds ccache and uploads no image.
+
+## Building and testing on the Linux machine (Manjaro)
+
+Local notes, verified on 2026-12-14.
+
+- Checkout `~/Documents/code/libernt`, with build directories `output-Clang-{amd64,i386,arm64,riscv64}-debug` and `output-GCC-i386-debug`. 4 CPUs.
+- Image: `ninja -k 0 -C output-Clang-amd64-debug liberntimg user32_apitest dwmstack_apitest`. A full build from a cold tree took about 2 hours; after a large master merge, about 15 minutes. Check ninja's own exit code, not the exit code of a pipe.
+- `hal_apitest` breaks the image build on current master (see HANDOFF.md); add the `dpfilter.h` include to `FdtPnp.c` for the build, and remove it afterwards.
+- Do not switch branches or merge in the build checkout while a build runs. Use `git worktree add` for other branches.
+- VM runs: `CITEST=<dir> bash vmrun.sh ...`. `/dev/kvm` is open to the user, so no `sudo`. OVMF is in `/usr/share/edk2/x64/`. Native QEMU did not crash; slow firmware starts were cut off as hangs with the old 90-second wait.
