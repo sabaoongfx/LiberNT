@@ -1,0 +1,13 @@
+
+Microsoft Windows [Version 10.0.26200.10253]
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion
+    DisplayVersion    REG_SZ    25H2
+
+
+HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion
+    UBR    REG_DWORD    0x280d
+
+SHA256 hash of C:\Users\Alex\Documents\code\LiberNT-handoff\win11\dwmstack_apitest.exe:
+43f4ca3aa3f2d9d0d92d347636da1bd4d08655511fdff3bbcdf135723598e3a1
+CertUtil: -hashfile command completed successfully.

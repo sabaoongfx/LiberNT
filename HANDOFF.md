@@ -49,7 +49,7 @@ The binary is in `win11/` on this branch. It is the exact `dwmstack_apitest.exe`
 | Resolve the conflicts with master (DWM test registration, `ntuser/window.c`) | Done; master `67010e673bd` merged in `bed08ad4d91`, pushed |
 | `layered_flush.c`: check the brush and the client rectangle before drawing | Done in `7de83c77c12` |
 | Stop the dependent assertion if `SetLayeredWindowAttributes` fails | Done in `7de83c77c12` |
-| `layered_flush` results on Windows 11, master and the rebased candidate | Master and candidate done and posted. Windows 11 not run yet |
+| `layered_flush` results on Windows 11, master and the rebased candidate | Done for all three; Windows 11 (9 checks, 0 failures) not posted on the PR yet |
 
 The reply also asks lpi whether to drop the `DwmFlush` change (see below). No answer yet.
 
@@ -60,7 +60,7 @@ Same test binaries everywhere (stripped, from `82e61503e6f`). LiberNT runs: amd6
 
 | System | `layered_flush` | `LayeredWindowAlpha` |
 |---|---|---|
-| Windows 11 | not run yet | not needed |
+| Windows 11 25H2, build 26200.10253, elevated, 2026-12-16 | 9 checks, 0 failures | not needed |
 | master `4502bfd4ca9`, CI image of run 49268057579 | 9 checks, 0 failures | 224 checks, 0 failures, 1 skipped |
 | master `4502bfd4ca9`, built locally with the candidate's configuration | 9 checks, 0 failures | 224 checks, 0 failures, 1 skipped |
 | candidate `82e61503e6f` (master `4502bfd4ca9` merged in) | 9 checks, 0 failures | 224 checks, 0 failures, 1 skipped |
