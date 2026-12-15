@@ -49,9 +49,12 @@ The binary is in `win11/` on this branch. It is the exact `dwmstack_apitest.exe`
 | Resolve the conflicts with master (DWM test registration, `ntuser/window.c`) | Done; master `67010e673bd` merged in `bed08ad4d91`, pushed |
 | `layered_flush.c`: check the brush and the client rectangle before drawing | Done in `7de83c77c12` |
 | Stop the dependent assertion if `SetLayeredWindowAttributes` fails | Done in `7de83c77c12` |
-| `layered_flush` results on Windows 11, master and the rebased candidate | Done for all three; Windows 11 (9 checks, 0 failures) not posted on the PR yet |
+| `layered_flush` results on Windows 11, master and the rebased candidate | Done for all three and posted (https://github.com/LiberNT/LiberNT/pull/2273#issuecomment-7753374854) |
 
-The reply also asks lpi whether to drop the `DwmFlush` change (see below). No answer yet.
+lpi answered on 2026-12-15: keep the `DwmFlush` change (see below). lpi also ran `layered_flush` on a Windows 11
+reference, master `67010e673bd` and head `bed08ad4d91`: 9 of 9 on each. The only open item is the PR's
+[Build](https://github.com/LiberNT/LiberNT/actions/runs/49521184073), waiting for a maintainer to approve the fork
+workflow; the 2026-12-16 comment asks for it.
 
 ### `layered_flush` results
 
@@ -69,7 +72,7 @@ Same test binaries everywhere (stripped, from `82e61503e6f`). LiberNT runs: amd6
 One boot per image. The skip is master's own (`8547ed5fd9a`, `LayeredWindowAlpha.c:659`, FIXME "the
 compositor shows a layered window that has no picture yet").
 
-### DwmFlush fix (`6a2e7da3cfd`): master no longer needs it for this case
+### DwmFlush fix (`6a2e7da3cfd`): keep it
 
 Before the fix, `layered_flush` failed: `DwmFlush` returned `0x800705b4` after five seconds (CI run
 49120531694, 1 of 9 checks). The frame code left out a layered window that had no attributes and no kept
@@ -77,9 +80,10 @@ picture, but `IntCompositionDwmFlush` still waited for it. The fix makes both us
 `IntCompositionLayeredWithoutPicture` in `composition.c`.
 
 Master `4502bfd4ca9` does not contain `6a2e7da3cfd`, yet it passes `layered_flush` (table above). Master's own
-layered-window changes since then (`650aaa73a1d` to `94803738d05`) appear to remove the timeout. So the
-`composition.c` part of this PR looks redundant on current master. Not done yet: more master boots, to show the
-pass is stable. The PR reply asks lpi whether to drop it.
+layered-window changes since then (`650aaa73a1d` to `94803738d05`) appear to remove the timeout there. The PR
+still needs the exclusion: lpi rebuilt the PR without the three-line exclusion in `IntCompositionDwmFlush`, and
+both `layered_flush` and `LayeredWindowAlpha` returned `0x800705b4`. The PR's visibility change needs it, even
+though master passes without it.
 
 ### Merges
 
