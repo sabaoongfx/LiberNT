@@ -1,13 +1,42 @@
-# Handoff, 2026-12-14
+# Handoff, 2026-12-15
 
 This branch holds notes only. Do not merge it.
+
+## Next: run `layered_flush` on Windows 11
+
+lpi's review of #2273 asked for `layered_flush` results on Windows 11, master and the candidate. Master and the
+candidate are done (see below) and were posted on the PR on 2026-12-15
+(https://github.com/LiberNT/LiberNT/pull/2273#issuecomment-7732069740), with Windows 11 marked "to follow".
+
+The binary is in `win11/` on this branch. It is the exact `dwmstack_apitest.exe` (stripped, built from
+`82e61503e6f`) that ran on master and the candidate, so it needs no build on the Windows machine.
+
+1. Get this branch: `git fetch fork` and `git checkout handoff-notes` (or a worktree of `fork/handoff-notes`).
+2. Check the binary. The hash must be
+   `43f4ca3aa3f2d9d0d92d347636da1bd4d08655511fdff3bbcdf135723598e3a1`:
+
+       certutil -hashfile win11\dwmstack_apitest.exe SHA256
+
+3. From an **elevated** command prompt, in the checkout:
+
+       win11\run-win11.cmd
+
+   It writes `win11\results\layered_flush.log` and `win11\results\system.txt` (Windows version and build).
+   Run it with the desktop idle; nothing else on screen.
+4. Read the last line of `layered_flush.log`. It should say how many checks ran (9 on a pass) and how many failed.
+   If the count is not 9, or a check failed, keep the whole log.
+5. Commit `win11/results/` to **this branch** (`handoff-notes`) and push it to the fork. Do not put the results
+   on another branch.
+6. Fill in the Windows 11 row in the table below and commit that too.
+7. Adding the Windows 11 row to the PR is a comment on LiberNT/LiberNT#2273. Post it only with the user's
+   approval.
 
 ## Branches on the fork
 
 | Branch | Contents |
 |---|---|
-| `fix-p9-fullscreen` | PR LiberNT/LiberNT#2273 at `6a2e7da3cfd`: merged with master `2070f101e3a`, plus the `DwmFlush` fix. Tested. Conflicts with master again |
-| `wip-p9-merge` | On the fork: `16761c0f765`, the second merge, never run. Locally it is `82e61503e6f`, tested (see below), not pushed yet |
+| `fix-p9-fullscreen` | PR LiberNT/LiberNT#2273 at `bed08ad4d91`: master `67010e673bd` merged in. Builds; not run in a VM. GitHub reports it mergeable (2026-12-15) |
+| `wip-p9-merge` | Old: `16761c0f765`, the second merge, never run. Locally `wip-p9-merge` is `bed08ad4d91` |
 | `fix-noactivate-setwindowpos` | No-activate change and test, not ready |
 | `ci-p9-merge` | Temporary CI branch with a trimmed workflow; delete when done |
 
@@ -17,82 +46,69 @@ This branch holds notes only. Do not merge it.
 
 | Request | State |
 |---|---|
-| Resolve the conflicts with master (DWM test registration, `ntuser/window.c`) | Merged master `4502bfd4ca9` locally (`82e61503e6f`), tested. Not pushed |
+| Resolve the conflicts with master (DWM test registration, `ntuser/window.c`) | Done; master `67010e673bd` merged in `bed08ad4d91`, pushed |
 | `layered_flush.c`: check the brush and the client rectangle before drawing | Done in `7de83c77c12` |
 | Stop the dependent assertion if `SetLayeredWindowAttributes` fails | Done in `7de83c77c12` |
-| Give `layered_flush` results on Windows 11, master and the rebased candidate | Candidate done, master baseline and Windows 11 not run yet |
+| `layered_flush` results on Windows 11, master and the rebased candidate | Master and candidate done and posted. Windows 11 not run yet |
 
-`7de83c77c12` checks each draw step in `FlushDraw` (brush, client rectangle, DC, `FillRect`). A failed draw or
-`SetLayeredWindowAttributes` skips the `DwmFlush` assertion that depends on it, and a failed `RegisterClassW`
-ends the test. A passing run still makes 9 checks.
+The reply also asks lpi whether to drop the `DwmFlush` change (see below). No answer yet.
 
-### DwmFlush fix (`6a2e7da3cfd`)
+### `layered_flush` results
 
-`layered_flush` failed with `DwmFlush` returning `0x800705b4` after five seconds. The frame code
-(`IntCompositionDwmGetFrame`) leaves out a layered window that has no attributes and no kept picture, but
-`IntCompositionDwmFlush` still waited for it. Both now use `IntCompositionLayeredWithoutPicture` in
-`composition.c`, so they leave out the same windows.
+Same test binaries everywhere (stripped, from `82e61503e6f`). LiberNT runs: amd64, native QEMU/KVM on Linux,
+2026-12-15.
 
-Runs, amd64, native QEMU/KVM on Linux (failures of checks run):
-
-| Code | `layered_flush` | `LayeredWindowAlpha` |
+| System | `layered_flush` | `LayeredWindowAlpha` |
 |---|---|---|
-| CI run 49120531694, before the fix | 1 of 9 | 1 of 41 |
-| fix, before the first merge | 0 of 9 | 0 of 41 |
-| fix, after the merge with `2070f101e3a` (pushed) | 0 of 9 | 0 of 41 |
-| after the merge with `dba8c1a07a6` (`16761c0f765`) | not run: boot hung | not run |
-| master `4502bfd4ca9`, CI image of run 49268057579, unpatched | not run yet | not run yet |
-| after the merge with `4502bfd4ca9` (`82e61503e6f`), clang debug | 0 of 9 | 0 of 224, 1 skipped |
-| Windows 11 | not run | not recorded here |
+| Windows 11 | not run yet | not needed |
+| master `4502bfd4ca9`, CI image of run 49268057579 | 9 checks, 0 failures | 224 checks, 0 failures, 1 skipped |
+| master `4502bfd4ca9`, built locally with the candidate's configuration | 9 checks, 0 failures | 224 checks, 0 failures, 1 skipped |
+| candidate `82e61503e6f` (master `4502bfd4ca9` merged in) | 9 checks, 0 failures | 224 checks, 0 failures, 1 skipped |
+| head `bed08ad4d91` (master `67010e673bd` merged in) | not run | not run |
 
-The master and candidate rows use the same test binaries, built from `82e61503e6f`. Master has added checks to
-`LayeredWindowAlpha`, hence 224. The one skip is master's own (`8547ed5fd9a`, `LayeredWindowAlpha.c:659`, FIXME
-"the compositor shows a layered window that has no picture yet"). That is close to what this PR fixes, so this
-branch may let it pass; not tried.
+One boot per image. The skip is master's own (`8547ed5fd9a`, `LayeredWindowAlpha.c:659`, FIXME "the
+compositor shows a layered window that has no picture yet").
 
-Not run: the other `dwmstack_apitest` tests, i386, arm64, riscv64, cppcheck.
+### DwmFlush fix (`6a2e7da3cfd`): master no longer needs it for this case
 
-### Third merge (`82e61503e6f`, master `4502bfd4ca9`)
+Before the fix, `layered_flush` failed: `DwmFlush` returned `0x800705b4` after five seconds (CI run
+49120531694, 1 of 9 checks). The frame code left out a layered window that had no attributes and no kept
+picture, but `IntCompositionDwmFlush` still waited for it. The fix makes both use
+`IntCompositionLayeredWithoutPicture` in `composition.c`.
 
-Conflicts:
+Master `4502bfd4ca9` does not contain `6a2e7da3cfd`, yet it passes `layered_flush` (table above). Master's own
+layered-window changes since then (`650aaa73a1d` to `94803738d05`) appear to remove the timeout. So the
+`composition.c` part of this PR looks redundant on current master. Not done yet: more master boots, to show the
+pass is stable. The PR reply asks lpi whether to drop it.
 
-- `dwmstack/CMakeLists.txt`: master's new `dx_client_extent.c` plus `layered_flush.c`.
-- `composition.c`: master's new `IntCompositionHeld` next to `IntCompositionLayeredWithoutPicture`.
-  `IntCompositionDwmFlush` now returns early while a composition is held, then leaves out layered windows
-  without a picture.
+### Merges
 
-`window.c`, `GWL_EXSTYLE` (from the second merge): a `WS_EX_LAYERED` change calls master's
-`IntLayeredOnStyleChange` and `IntLayeredChangeEnd` and this branch's `IntCompositionOnLayeredStyleChange`.
-Leaving out the last one would keep a stale `KeepsPicture` on the composition entry.
+- Third merge (`82e61503e6f`, master `4502bfd4ca9`): conflicts in `dwmstack/CMakeLists.txt` and `composition.c`
+  (master's `IntCompositionHeld` next to `IntCompositionLayeredWithoutPicture`; `IntCompositionDwmFlush` returns
+  early while a composition is held, then leaves out layered windows without a picture).
+- Fourth merge (`bed08ad4d91`, master `67010e673bd`): only `dwmstack/CMakeLists.txt` conflicted. Master added
+  `replaced_buffer.c` and `screen_copy.c`; `layered_flush.c` is kept next to them.
+- `window.c`, `GWL_EXSTYLE`: a `WS_EX_LAYERED` change calls master's `IntLayeredOnStyleChange` and
+  `IntLayeredChangeEnd` and this branch's `IntCompositionOnLayeredStyleChange`. Leaving out the last one would
+  keep a stale `KeepsPicture` on the composition entry.
 
-It builds on clang amd64 debug (`liberntimg`, `win32k`, both apitests) and booted on the third try (two firmware
-hangs, which `vmrun.sh` retries).
+### Boot hangs: not fixed, and not tied to one image
 
-### Boot hang in storage: fixed in master
+The earlier note said master `4502bfd4ca9` had fixed the storage boot hang. That was wrong: the clean boots
+were luck. On 2026-12-15 the same hang (disk 0:0:0 requests time out, `storport\fdo.c:2273`; NTFS fails on MFT
+record 68) hit the CI master image, the local master image, and the candidate image, on some boots and not on
+others. The same candidate image booted cleanly one hour and hung the next.
 
-With master `dba8c1a07a6` the boot stalled before the desktop: requests to disk 0:0:0 timed out every 10 seconds
-(`storport\fdo.c:2273`), and NTFS failed on MFT record 68. The image of `82e61503e6f` (master `4502bfd4ca9`)
-logged no such timeout and no MFT error, so no bisect was done. Which master commit fixed it is not known;
-`c8b0b536bbf` (SCSIPORT) is in the range.
+Firmware hangs (no serial output after 180 s) are also frequent: 4 of 5 boots on some runs.
 
-| Image | Disk timeouts | Boot |
-|---|---|---|
-| before the first merge | 0 | finished |
-| after the merge with `2070f101e3a` | 6 | finished after about 2 minutes |
-| after the merge with `dba8c1a07a6` | 44 | did not finish (2 runs) |
-| after the merge with `4502bfd4ca9` | 0 | finished; tests ran and the guest shut down at 19.6 s of kernel time |
+`vmrun.sh` now retries both. A boot with 3 storport timeouts before the launcher finishes counts as a storage
+hang; it is killed and retried, and its serial log is kept as `hang-try<N>.log`. Up to 12 tries
+(`VMRUN_TRIES`).
 
 ### Build break in master: fixed
 
 `hal_apitest` did not compile on amd64 from `1170f8448dc` (missing `dpfilter.h` in
 `modules/rostests/apitests/hal/FdtPnp.c`). Master now includes it, and it builds.
-
-### Next
-
-1. Record the master baseline row above.
-2. Run `dwmstack_apitest layered_flush` (the binary from `82e61503e6f`) on Windows 11, elevated.
-3. With approval: push `wip-p9-merge` (`82e61503e6f`) to `fix-p9-fullscreen`, and reply to the review with the
-   table. Merge master again first if it has moved and conflicts.
 
 ## No-activate change (`fix-noactivate-setwindowpos`)
 
@@ -104,15 +120,23 @@ Unchanged since 2026-12-13.
   `co_WinPosActivatePreviousForeground` in `winpos.c`.
 - Before changing them, measure on Windows 11 what happens when the hidden window is a normal one.
 
-## Running the tests
+## Running the tests on LiberNT (Linux)
 
-The CI images contain no apitests. Build `user32_apitest` and `dwmstack_apitest` and put them in `<dir>/bin-<name>/`:
+The CI images contain no apitests. Put the **stripped** test binaries in `<dir>/bin-<name>/`: take them from
+`output-*/modules/rostests/apitests/<name>/`, not from `output-*/symbols/`. The unstripped `symbols/` copies
+crashed in `ntdll` during process start (`c0000005`) when run from the payload disk.
 
-    bash vmrun.sh <dir> <LiberNT.img> <name> user32_apitest.exe:LayeredNoAttributes dwmstack_apitest.exe:layered_flush
+    bash vmrun.sh <dir> <LiberNT.img> <name> user32_apitest.exe:LayeredWindowAlpha dwmstack_apitest.exe:layered_flush
+
+To compare several images with the same binaries, use `run-compare.sh <dir>:<img>:<name> ...`. Run both from
+bash. In zsh, an unquoted variable that holds the test list is not split into words, so the launcher gets one
+wrong test name.
+
+The launcher runs the payload copy of each test first and falls back to `%SystemRoot%\bin`, so an image that
+carries its own apitests still runs the binaries you chose.
 
 Results land in `<dir>/res-<name>/`. It needs qemu, KVM, OVMF, `mtools`, `sfdisk` and `mkfs.vfat`. It needs
 `sudo` only when `/dev/kvm` is not open to the user. It finds the OVMF files at the Ubuntu or the Arch/Manjaro
-path. A boot with less than 1000 bytes of serial output after 180 seconds counts as a firmware hang and is
-retried; 90 seconds cut off boots that were only slow.
+path.
 
 Each VM run needs approval.
