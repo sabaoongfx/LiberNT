@@ -1,42 +1,25 @@
-# Handoff, 2026-12-15
+# Handoff, 2026-12-16
 
 This branch holds notes only. Do not merge it.
 
-## Next: run `layered_flush` on Windows 11
+## Next
 
-lpi's review of #2273 asked for `layered_flush` results on Windows 11, master and the candidate. Master and the
-candidate are done (see below) and were posted on the PR on 2026-12-15
-(https://github.com/LiberNT/LiberNT/pull/2273#issuecomment-7732069740), with Windows 11 marked "to follow".
-
-The binary is in `win11/` on this branch. It is the exact `dwmstack_apitest.exe` (stripped, built from
-`82e61503e6f`) that ran on master and the candidate, so it needs no build on the Windows machine.
-
-1. Get this branch: `git fetch fork` and `git checkout handoff-notes` (or a worktree of `fork/handoff-notes`).
-2. Check the binary. The hash must be
-   `43f4ca3aa3f2d9d0d92d347636da1bd4d08655511fdff3bbcdf135723598e3a1`:
-
-       certutil -hashfile win11\dwmstack_apitest.exe SHA256
-
-3. From an **elevated** command prompt, in the checkout:
-
-       win11\run-win11.cmd
-
-   It writes `win11\results\layered_flush.log` and `win11\results\system.txt` (Windows version and build).
-   Run it with the desktop idle; nothing else on screen.
-4. Read the last line of `layered_flush.log`. It should say how many checks ran (9 on a pass) and how many failed.
-   If the count is not 9, or a check failed, keep the whole log.
-5. Commit `win11/results/` to **this branch** (`handoff-notes`) and push it to the fork. Do not put the results
-   on another branch.
-6. Fill in the Windows 11 row in the table below and commit that too.
-7. Adding the Windows 11 row to the PR is a comment on LiberNT/LiberNT#2273. Post it only with the user's
-   approval.
+- #2273 is at `c35a884fe1a` (fifth merge, master `26b049ca441`). GitHub reports it mergeable; it is blocked
+  only on review and on its [Build](https://github.com/LiberNT/LiberNT/actions/runs/49678034515), which waits for a
+  maintainer to approve the fork workflow. The PR comment of 2026-12-16 links the previous run, 49521184073,
+  which that push superseded.
+- `c35a884fe1a` builds on amd64 (`win32k`, `user32_apitest`, `dwmstack_apitest`). Not done: i386 and arm64
+  builds, and a VM run of `layered_flush` and `LayeredWindowAlpha` on it.
+- The Windows 11 `layered_flush` run is done: 9 checks, 0 failures (`win11/results/`, run with `win11/run-win11.cmd`
+  on the binary whose SHA256 is `43f4ca3aa3f2d9d0d92d347636da1bd4d08655511fdff3bbcdf135723598e3a1`). It is posted
+  on the PR.
 
 ## Branches on the fork
 
 | Branch | Contents |
 |---|---|
-| `fix-p9-fullscreen` | PR LiberNT/LiberNT#2273 at `bed08ad4d91`: master `67010e673bd` merged in. Builds; not run in a VM. GitHub reports it mergeable (2026-12-15) |
-| `wip-p9-merge` | Old: `16761c0f765`, the second merge, never run. Locally `wip-p9-merge` is `bed08ad4d91` |
+| `fix-p9-fullscreen` | PR LiberNT/LiberNT#2273 at `c35a884fe1a`: master `26b049ca441` merged in. Builds on amd64; not run in a VM. GitHub reports it mergeable (2026-12-16) |
+| `wip-p9-merge` | Old: `16761c0f765`, the second merge, never run |
 | `fix-noactivate-setwindowpos` | No-activate change and test, not ready |
 | `ci-p9-merge` | Temporary CI branch with a trimmed workflow; delete when done |
 
@@ -46,15 +29,16 @@ The binary is in `win11/` on this branch. It is the exact `dwmstack_apitest.exe`
 
 | Request | State |
 |---|---|
-| Resolve the conflicts with master (DWM test registration, `ntuser/window.c`) | Done; master `67010e673bd` merged in `bed08ad4d91`, pushed |
+| Resolve the conflicts with master (DWM test registration, `ntuser/window.c`) | Done; master `67010e673bd` merged in `bed08ad4d91`, then master `26b049ca441` in `c35a884fe1a`, pushed |
 | `layered_flush.c`: check the brush and the client rectangle before drawing | Done in `7de83c77c12` |
 | Stop the dependent assertion if `SetLayeredWindowAttributes` fails | Done in `7de83c77c12` |
 | `layered_flush` results on Windows 11, master and the rebased candidate | Done for all three and posted (https://github.com/LiberNT/LiberNT/pull/2273#issuecomment-7753374854) |
 
 lpi answered on 2026-12-15: keep the `DwmFlush` change (see below). lpi also ran `layered_flush` on a Windows 11
-reference, master `67010e673bd` and head `bed08ad4d91`: 9 of 9 on each. The only open item is the PR's
+reference, master `67010e673bd` and the then head `bed08ad4d91`: 9 of 9 on each. The only open item is the PR's
 [Build](https://github.com/LiberNT/LiberNT/actions/runs/49521184073), waiting for a maintainer to approve the fork
-workflow; the 2026-12-16 comment asks for it.
+workflow; the 2026-12-16 comment asks for it. The push of `c35a884fe1a` started a new Build run,
+[49678034515](https://github.com/LiberNT/LiberNT/actions/runs/49678034515), which waits for the same approval.
 
 ### `layered_flush` results
 
@@ -67,7 +51,8 @@ Same test binaries everywhere (stripped, from `82e61503e6f`). LiberNT runs: amd6
 | master `4502bfd4ca9`, CI image of run 49268057579 | 9 checks, 0 failures | 224 checks, 0 failures, 1 skipped |
 | master `4502bfd4ca9`, built locally with the candidate's configuration | 9 checks, 0 failures | 224 checks, 0 failures, 1 skipped |
 | candidate `82e61503e6f` (master `4502bfd4ca9` merged in) | 9 checks, 0 failures | 224 checks, 0 failures, 1 skipped |
-| head `bed08ad4d91` (master `67010e673bd` merged in) | not run | not run |
+| `bed08ad4d91` (master `67010e673bd` merged in) | 9 checks, 0 failures (lpi's run) | not run |
+| head `c35a884fe1a` (master `26b049ca441` merged in) | not run | not run |
 
 One boot per image. The skip is master's own (`8547ed5fd9a`, `LayeredWindowAlpha.c:659`, FIXME "the
 compositor shows a layered window that has no picture yet").
@@ -92,6 +77,9 @@ though master passes without it.
   early while a composition is held, then leaves out layered windows without a picture).
 - Fourth merge (`bed08ad4d91`, master `67010e673bd`): only `dwmstack/CMakeLists.txt` conflicted. Master added
   `replaced_buffer.c` and `screen_copy.c`; `layered_flush.c` is kept next to them.
+- Fifth merge (`c35a884fe1a`, master `26b049ca441`, 2026-12-16): only `dwmstack/CMakeLists.txt` conflicted. Master
+  added `minimized_buffer.c`; `layered_flush.c` is kept next to it. Master also changed `composition.c`,
+  `window.c` and `winpos.c`, away from this PR's code; the PR's diff against master is the same as before.
 - `window.c`, `GWL_EXSTYLE`: a `WS_EX_LAYERED` change calls master's `IntLayeredOnStyleChange` and
   `IntLayeredChangeEnd` and this branch's `IntCompositionOnLayeredStyleChange`. Leaving out the last one would
   keep a stale `KeepsPicture` on the composition entry.
@@ -144,3 +132,14 @@ Results land in `<dir>/res-<name>/`. It needs qemu, KVM, OVMF, `mtools`, `sfdisk
 path.
 
 Each VM run needs approval.
+
+## Windows machine (WSL `~/LiberNT`)
+
+On 2026-12-16 `~/LiberNT` was moved to `c35a884fe1a` (detached) for the amd64 build. It held an unfinished merge of
+master into `3e3e1b17283` from 2026-12-13, which the later merges replaced. It was aborted after saving:
+
+- the staged result: commit `71ba3f647ad`, ref `refs/backup/merge-2026-12-13`;
+- the unstaged edits to `dwmstack/CMakeLists.txt` and `testlist.c`: `~/LiberNT-merge-2026-12-13-unstaged.diff`;
+- the untracked, older `layered_flush.c`: `~/LiberNT-merge-2026-12-13-layered_flush.c`.
+
+Delete them once they are not needed. The Windows checkout has `LiberNT/LiberNT` as the remote `upstream`.
