@@ -1,4 +1,4 @@
-# Handoff, 2026-12-16
+# Handoff, 2026-12-17
 
 This branch holds notes only. Do not merge it.
 
@@ -8,8 +8,8 @@ This branch holds notes only. Do not merge it.
   only on review and on its [Build](https://github.com/LiberNT/LiberNT/actions/runs/49678034515), which waits for a
   maintainer to approve the fork workflow. The PR comment of 2026-12-16 links the previous run, 49521184073,
   which that push superseded.
-- `c35a884fe1a` builds on amd64 (`win32k`, `user32_apitest`, `dwmstack_apitest`). Not done: i386 and arm64
-  builds, and a VM run of `layered_flush` and `LayeredWindowAlpha` on it.
+- `c35a884fe1a` builds on amd64 (`liberntimg`, `user32_apitest`, `dwmstack_apitest`), and its VM run passes
+  (2026-12-17, table below). Not done: i386 and arm64 builds.
 - The Windows 11 `layered_flush` run is done: 9 checks, 0 failures (`win11/results/`, run with `win11/run-win11.cmd`
   on the binary whose SHA256 is `43f4ca3aa3f2d9d0d92d347636da1bd4d08655511fdff3bbcdf135723598e3a1`). It is posted
   on the PR.
@@ -18,7 +18,7 @@ This branch holds notes only. Do not merge it.
 
 | Branch | Contents |
 |---|---|
-| `fix-p9-fullscreen` | PR LiberNT/LiberNT#2273 at `c35a884fe1a`: master `26b049ca441` merged in. Builds on amd64; not run in a VM. GitHub reports it mergeable (2026-12-16) |
+| `fix-p9-fullscreen` | PR LiberNT/LiberNT#2273 at `c35a884fe1a`: master `26b049ca441` merged in. Builds on amd64; VM run passes (2026-12-17). GitHub reports it mergeable (2026-12-16) |
 | `wip-p9-merge` | Old: `16761c0f765`, the second merge, never run |
 | `fix-noactivate-setwindowpos` | No-activate change and test, not ready |
 | `ci-p9-merge` | Temporary CI branch with a trimmed workflow; delete when done |
@@ -52,9 +52,11 @@ Same test binaries everywhere (stripped, from `82e61503e6f`). LiberNT runs: amd6
 | master `4502bfd4ca9`, built locally with the candidate's configuration | 9 checks, 0 failures | 224 checks, 0 failures, 1 skipped |
 | candidate `82e61503e6f` (master `4502bfd4ca9` merged in) | 9 checks, 0 failures | 224 checks, 0 failures, 1 skipped |
 | `bed08ad4d91` (master `67010e673bd` merged in) | 9 checks, 0 failures (lpi's run) | not run |
-| head `c35a884fe1a` (master `26b049ca441` merged in) | not run | not run |
+| head `c35a884fe1a` (master `26b049ca441` merged in), 2026-12-17, test binaries built from the same head | 9 checks, 0 failures | 224 checks, 0 failures, 1 skipped |
 
-One boot per image. The skip is master's own (`8547ed5fd9a`, `LayeredWindowAlpha.c:659`, FIXME "the
+One boot per image. The `c35a884fe1a` run booted cleanly on its tenth try: tries 1 and 9 hit the intermittent
+storage hang (8 storport timeouts each), tries 2 to 8 hung in the firmware; the kept boot had 0 storport timeouts and
+no bugcheck. The skip is master's own (`8547ed5fd9a`, `LayeredWindowAlpha.c:659`, FIXME "the
 compositor shows a layered window that has no picture yet").
 
 ### DwmFlush fix (`6a2e7da3cfd`): keep it
