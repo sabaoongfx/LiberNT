@@ -338,6 +338,7 @@ struct BandPalette
     COLORREF SelectionText;
     BOOL SchemeSelection;
     BOOL SpecSelection;
+    BOOL Win7Layout;
     BOOL Classic;
 };
 

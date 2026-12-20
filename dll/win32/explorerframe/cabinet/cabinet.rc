@@ -70,6 +70,7 @@ BEGIN
     IDS_CAB_PINNED "Pinned"
     IDS_CAB_LOCATION "Location"
     IDS_CAB_NEW_FOLDER "New folder"
+    IDS_CAB_ORGANIZE "Organize"
 END
 
 #pragma code_page(65001)

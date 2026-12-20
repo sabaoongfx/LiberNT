@@ -230,7 +230,14 @@ private:
     int CaptionButtonsWidth();
     BOOL ClientCaption();
     int SidebarWidth() const { return m_Spec && m_NavigationVisible ? Scale(248) : 0; }
-    int TabStripHeight() const { return m_Styled && (!m_Spec || m_TabCount > 1) ? Scale(40) : 0; }
+    int TabStripHeight() const
+    {
+        if (!m_Styled)
+            return 0;
+        if (m_Win7 && m_TabCount <= 1)
+            return Scale(30); /* Only the title bar: no tabs, but the caption buttons need their row */
+        return (!m_Spec || m_TabCount > 1) ? Scale(40) : 0;
+    }
     int AddressBottom() const { return TabStripHeight() + Scale(48); }
     int CommandBottom() const { return AddressBottom() + Scale(m_Spec ? 44 : 48); }
     void PaintSidebarHead(HDC dc);
@@ -258,6 +265,8 @@ private:
     int m_ActiveTab;
     BOOL m_Styled;
     BOOL m_Spec;
+    /* A theme with ExplorerLayout=Win7: no tab strip for one tab, the address row on the frame glass */
+    BOOL m_Win7;
     CCabinetTabBand *m_TabBand;
     CCabinetAddressBand *m_AddressBand;
     CCabinetSearchBox *m_SearchBox;

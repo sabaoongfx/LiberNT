@@ -265,6 +265,10 @@ typedef struct _LNT_CAPTION_METRICS
     INT IconLeft;
     INT IconWidth;
     INT IconGap;
+    /* The widths of the three caption buttons; the same as ButtonWidth unless the style sets them */
+    INT MinimizeWidth;
+    INT MaximizeWidth;
+    INT CloseWidth;
 } LNT_CAPTION_METRICS, *PLNT_CAPTION_METRICS;
 
 /* The window decoration's glass: its fill colour and alpha over the backdrop blurred by Blur96 at 96 DPI and saturated
@@ -323,6 +327,8 @@ typedef struct _LNT_SHELL_COLORS
     LONG InputGlassFillOpacity;
     COLORREF InputGlassStroke;
     LONG InputGlassStrokeOpacity;
+    /* [LiberNT:Shell] ExplorerLayout=Win7: File Explorer without tabs, with its address row on the frame glass */
+    BOOL Win7Layout;
 } LNT_SHELL_COLORS, *PLNT_SHELL_COLORS;
 
 HRESULT WINAPI LntThemeGetShellColors(PLNT_SHELL_COLORS Colors);

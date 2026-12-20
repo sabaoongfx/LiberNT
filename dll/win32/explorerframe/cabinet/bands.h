@@ -17,6 +17,8 @@ void CabinetGetPalette(CabinetPalette *palette);
 BOOL CabinetComposedFrame(VOID);
 HIMAGELIST CabinetGlyphImages(const LPCWSTR *names, UINT count, int size, COLORREF color);
 void CabinetFillRound(HDC dc, const RECT &rc, int radius, COLORREF color);
+/* A round glossy button of the Windows 7 layout: state 0 normal, 1 hot, 2 pressed, 3 disabled */
+void CabinetPaintOrb(HDC dc, const RECT &rc, int state);
 void CabinetPaintField(HDC dc, const RECT &rc, BOOL focus, COLORREF *fill);
 COLORREF CabinetFieldFill(BOOL focus);
 LRESULT CabinetToolbarCustomDraw(NMTBCUSTOMDRAW *draw, COLORREF base);

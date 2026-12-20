@@ -66,3 +66,4 @@
 #define IDS_CAB_PINNED              12067
 #define IDS_CAB_LOCATION            12068
 #define IDS_CAB_NEW_FOLDER          12069
+#define IDS_CAB_ORGANIZE            12070

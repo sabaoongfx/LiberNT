@@ -764,6 +764,7 @@ LntThemeGetWidgetCaptionMetrics(HLNTWIDGETSTYLE Style, const LOGFONTW *TitleFont
     Metrics->BottomMargin = MulDiv(2 * Small, Dpi, 96);
     Metrics->Border = 0;
     Metrics->ButtonWidth = Metrics->ButtonSize;
+    Metrics->MinimizeWidth = Metrics->MaximizeWidth = Metrics->CloseWidth = Metrics->ButtonWidth;
     Metrics->TitleMargin = Metrics->SideMargin;
     Metrics->TitleAlignment = CA_CENTER;
     Metrics->IconLeft = Metrics->TitleMargin;

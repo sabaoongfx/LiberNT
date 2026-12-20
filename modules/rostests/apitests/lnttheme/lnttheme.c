@@ -5336,7 +5336,7 @@ static const char AuroraeMinimize[] =
 static const char AuroraeConfig[] =
     "[General]\nActiveTextColor=10,20,30\nInactiveTextColor=200,100,50\nTitleAlignment=Right\n\n"
     "[Layout]\nBorderLeft=0\nBorderRight=0\nBorderBottom=0\nTitleEdgeTop=6\nTitleEdgeBottom=6\nTitleEdgeLeft=6\n"
-    "TitleEdgeRight=6\nTitleBorderLeft=12\nTitleBorderRight=12\nTitleHeight=28\nButtonWidth=40\nButtonHeight=28\n"
+    "TitleEdgeRight=6\nTitleBorderLeft=12\nTitleBorderRight=12\nTitleHeight=28\nButtonWidth=40\nButtonWidthClose=52\nButtonWidthMaximizeRestore=34\nButtonHeight=28\n"
     "ButtonSpacing=0\nButtonMarginTop=0\n";
 
 static ULONG
@@ -5635,6 +5635,9 @@ TestAuroraeDecoration(VOID)
            "The caption metrics are button %dx%d spacing %d side %d top %d bottom %d border %d title %d\n",
            Metrics.ButtonWidth, Metrics.ButtonSize, Metrics.ButtonSpacing, Metrics.SideMargin, Metrics.TopMargin,
            Metrics.BottomMargin, Metrics.Border, Metrics.TitleMargin);
+        ok(Metrics.CloseWidth == 52 && Metrics.MaximizeWidth == 34 && Metrics.MinimizeWidth == 40,
+           "The buttons are %d (minimize), %d (maximize) and %d (close) wide instead of 40, 34 and 52\n",
+           Metrics.MinimizeWidth, Metrics.MaximizeWidth, Metrics.CloseWidth);
         ok(Metrics.TitleAlignment == CA_RIGHT, "The caption title alignment is %d instead of right\n",
            Metrics.TitleAlignment);
         ok(Metrics.IconLeft == 6 && Metrics.IconWidth == 40 && Metrics.IconGap == 12,
@@ -5672,6 +5675,40 @@ TestAuroraeDecoration(VOID)
                 ok(pGlass(Style, TRUE, &Glass) == S_FALSE, "An opaque decoration without glass reports a frame glass\n");
         }
         pClose(Style);
+    }
+    {
+        /* A theme with borders has a frame as wide as its widest border */
+        static const char Zero[] = "BorderLeft=0\nBorderRight=0\nBorderBottom=0\n";
+        static const char Borders[] = "BorderLeft=4\nBorderRight=6\nBorderBottom=5\n";
+        const char *Layout = strstr(AuroraeConfig, Zero);
+        char Changed[sizeof(AuroraeConfig)];
+        SIZE_T Head = Layout ? (SIZE_T)(Layout - AuroraeConfig) : 0;
+
+        C_ASSERT(sizeof(Zero) == sizeof(Borders));
+        ok(Layout != NULL, "The Aurorae fixture has no border lines\n");
+        if (Layout)
+        {
+            memcpy(Changed, AuroraeConfig, Head);
+            memcpy(Changed + Head, Borders, sizeof(Borders) - 1);
+            memcpy(Changed + Head + sizeof(Borders) - 1, AuroraeConfig + Head + sizeof(Zero) - 1,
+                   sizeof(AuroraeConfig) - Head - (sizeof(Zero) - 1));
+            wsprintfW(Path, L"%s\\aurorae\\themes\\lnttest\\lnttestrc", Root);
+            WriteFile2(Path, Changed, strlen(Changed));
+            Style = NULL;
+            ZeroMemory(&Metrics, sizeof(Metrics));
+            /* The decoration is read when the theme is applied */
+            ok(pApply(L"org.lnttest.aurorae") == S_OK, "The Aurorae global theme could not be applied again\n");
+            ok(pOpen(&Style) == S_OK && Style, "No widget style opened for an Aurorae decoration with borders\n");
+            if (Style)
+            {
+                Result = pMetrics(Style, &Font, 96, &Metrics);
+                ok(Result == S_OK && Metrics.Border == 6, "The frame border is %d (0x%lx) instead of 6\n", Metrics.Border,
+                   Result);
+                pClose(Style);
+            }
+            WriteFile2(Path, AuroraeConfig, sizeof(AuroraeConfig) - 1);
+            ok(pApply(L"org.lnttest.aurorae") == S_OK, "The Aurorae global theme could not be restored\n");
+        }
     }
     if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS)
     {

@@ -260,6 +260,7 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
         Colors->Dark = GetRValue(Colors->Window) * 299 + GetGValue(Colors->Window) * 587 +
                        GetBValue(Colors->Window) * 114 < 128000;
         Colors->SpecSelection = Source.Boolean("LiberNT:Shell", "SpecSelection", false);
+        Colors->Win7Layout = Source.String("LiberNT:Shell", "ExplorerLayout", "") == "Win7";
         Colors->SidebarWidth = (LONG)std::lround(Source.Number("LiberNT:Shell", "SidebarWidth", 248));
         Colors->CaptionHeight = (LONG)std::lround(Source.Number("LiberNT:Shell", "CaptionHeight", 48));
         Colors->PaneRadius = (LONG)std::lround(Source.Number("LiberNT:Shell", "PaneRadius", 8));

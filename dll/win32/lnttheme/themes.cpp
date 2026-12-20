@@ -571,7 +571,7 @@ SetSystemFonts(const SavedFonts &Fonts, UINT &Changed)
 }
 
 bool
-DecorationCaptionHeight(const LOGFONTW &TitleFont, int &CaptionHeight)
+DecorationCaptionHeight(const LOGFONTW &TitleFont, int &CaptionHeight, int &BorderWidth)
 {
     HLNTWIDGETSTYLE Style = NULL;
     LNT_CAPTION_METRICS Metrics;
@@ -602,6 +602,7 @@ DecorationCaptionHeight(const LOGFONTW &TitleFont, int &CaptionHeight)
     ReleaseDC(NULL, Dc);
     FontHeight = Text.tmAscent + Text.tmDescent;
     Title = Metrics.TopMargin + (FontHeight > Metrics.ButtonSize ? FontHeight : Metrics.ButtonSize) + Metrics.BottomMargin;
+    BorderWidth = Metrics.Border;
     CaptionHeight = Metrics.Border == 0 ? Title - GetSystemMetrics(SM_CYBORDER)
                                         : Title - GetSystemMetrics(SM_CYFRAME) - GetSystemMetrics(SM_CXPADDEDBORDER) -
                                               GetSystemMetrics(SM_CYBORDER);
@@ -619,7 +620,7 @@ UpdateSystemFonts(HKEY Key, UINT &Changed)
     WCHAR Text[256];
     LOGFONTW Font;
     bool HasFont, HasCaption, HasScroll = false;
-    int CaptionHeight = 0, ScrollWidth = 0;
+    int CaptionHeight = 0, ScrollWidth = 0, BorderWidth = 0;
     HLNTWIDGETS Widgets = NULL;
 
     Size = sizeof(Text);
@@ -629,7 +630,7 @@ UpdateSystemFonts(HKEY Key, UINT &Changed)
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Current.Metrics), &Current.Metrics, 0);
     SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(Current.IconTitle), &Current.IconTitle, 0);
     HasCaption = DecorationCaptionHeight(HasFont ? Font : (HasSaved ? Saved.Metrics.lfCaptionFont : Current.Metrics.lfCaptionFont),
-                                         CaptionHeight);
+                                         CaptionHeight, BorderWidth);
     if (LntThemeOpenActiveWidgets(&Widgets) == S_OK)
     {
         HDC Dc = GetDC(NULL);
@@ -666,6 +667,9 @@ UpdateSystemFonts(HKEY Key, UINT &Changed)
             Current.IconTitle = Saved.IconTitle;
         }
         Current.Metrics.iCaptionHeight = HasCaption ? CaptionHeight : Saved.Metrics.iCaptionHeight;
+        /* A decoration with borders sets the width of the sizing frame; one without keeps the user's */
+        Current.Metrics.iBorderWidth = HasCaption && BorderWidth > 0 ? BorderWidth : Saved.Metrics.iBorderWidth;
+        Current.Metrics.iPaddedBorderWidth = HasCaption && BorderWidth > 0 ? 0 : Saved.Metrics.iPaddedBorderWidth;
         Current.Metrics.iScrollWidth = HasScroll ? ScrollWidth : Saved.Metrics.iScrollWidth;
         Current.Metrics.iScrollHeight = HasScroll ? ScrollWidth : Saved.Metrics.iScrollHeight;
         SetSystemFonts(Current, Changed);

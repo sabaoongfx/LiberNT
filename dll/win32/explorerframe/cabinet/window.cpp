@@ -134,6 +134,7 @@ CCabinetWindow::CCabinetWindow() :
     m_ActiveTab(-1),
     m_Styled(TRUE),
     m_Spec(FALSE),
+    m_Win7(FALSE),
     m_TabBand(NULL),
     m_AddressBand(NULL),
     m_SearchBox(NULL),
@@ -316,6 +317,15 @@ CabinetSpecLayout()
     return palette.SpecSelection;
 }
 
+static BOOL
+CabinetWin7Layout()
+{
+    CabinetPalette palette;
+
+    CabinetGetPalette(&palette);
+    return palette.Win7Layout;
+}
+
 void
 CCabinetWindow::RefreshGlyphs()
 {
@@ -442,6 +452,9 @@ CCabinetWindow::CreateBands()
                                  Scale(28));
     }
 
+    if (m_Win7)
+        SendMessageW(m_NavBar, TB_HIDEBUTTON, IDC_COMMAND(CabinetCommand::Up), MAKELONG(TRUE, 0));
+
     m_AddressBand = new CCabinetAddressBand();
     if (m_AddressBand->Create(m_hwnd, this, m_Font))
         m_AddressEdit = m_AddressBand->EditWindow();
@@ -487,6 +500,24 @@ CCabinetWindow::CreateBands()
             TBBUTTONINFOW info = { sizeof(info), TBIF_SIZE };
             info.cx = (WORD)Scale(9);
             SendMessageW(m_CommandBar, TB_SETBUTTONINFOW, IDC_SEPARATOR(i), (LPARAM)&info);
+        }
+        if (m_Win7)
+        {
+            /* The See more button is the first, text only Organize menu */
+            WCHAR organize[32];
+            TBBUTTONINFOW info = { sizeof(info), TBIF_STYLE | TBIF_TEXT | TBIF_IMAGE };
+
+            LoadText(IDS_CAB_ORGANIZE, organize, _countof(organize));
+            info.fsStyle = BTNS_WHOLEDROPDOWN | BTNS_SHOWTEXT | BTNS_AUTOSIZE;
+            info.pszText = organize[0] ? organize : text[12];
+            info.iImage = I_IMAGENONE;
+            SendMessageW(m_CommandBar, TB_SETBUTTONINFOW, IDC_COMMAND(CabinetCommand::More), (LPARAM)&info);
+            SendMessageW(m_CommandBar, TB_MOVEBUTTON,
+                         SendMessageW(m_CommandBar, TB_COMMANDTOINDEX, IDC_COMMAND(CabinetCommand::More), 0), 0);
+            info.dwMask = TBIF_IMAGE;
+            SendMessageW(m_CommandBar, TB_SETBUTTONINFOW, IDC_COMMAND(CabinetCommand::NewItem), (LPARAM)&info);
+            SendMessageW(m_CommandBar, TB_SETBUTTONINFOW, IDC_COMMAND(CabinetCommand::View), (LPARAM)&info);
+            SendMessageW(m_CommandBar, TB_AUTOSIZE, 0, 0);
         }
     }
     {
@@ -584,7 +615,7 @@ CCabinetWindow::SizeDropButtons()
     static const struct { CabinetCommand Command; UINT Text; } Drops[] =
     {
         { CabinetCommand::NewItem, IDS_CAB_NEW }, { CabinetCommand::Sort, IDS_CAB_SORT },
-        { CabinetCommand::View, IDS_CAB_VIEW }
+        { CabinetCommand::View, IDS_CAB_VIEW }, { CabinetCommand::More, IDS_CAB_ORGANIZE }
     };
     HDC dc = GetDC(m_CommandBar);
     HGDIOBJ old = SelectObject(dc, (HFONT)SendMessageW(m_CommandBar, WM_GETFONT, 0, 0));
@@ -593,6 +624,9 @@ CCabinetWindow::SizeDropButtons()
     {
         TBBUTTONINFOW info = { sizeof(info), TBIF_SIZE };
         WCHAR label[64];
+
+        if (Drops[i].Command == CabinetCommand::More && !m_Win7)
+            continue;
         SIZE extent = { 0, 0 };
 
         LoadText(m_Spec && Drops[i].Command == CabinetCommand::NewItem ? IDS_CAB_NEW_FOLDER : Drops[i].Text, label,
@@ -608,7 +642,7 @@ CCabinetWindow::SizeDropButtons()
         else
         {
             GetTextExtentPoint32W(dc, label, lstrlenW(label), &extent);
-            info.cx = (WORD)(Scale(10) + Scale(20) + Scale(8) + extent.cx + Scale(6) + Scale(12) + Scale(10));
+            info.cx = (WORD)(Scale(10) + (m_Win7 ? 0 : Scale(20) + Scale(8)) + extent.cx + Scale(6) + Scale(12) + Scale(10));
         }
         SendMessageW(m_CommandBar, TB_SETBUTTONINFOW, IDC_COMMAND(Drops[i].Command), (LPARAM)&info);
     }
@@ -693,6 +727,7 @@ CCabinetWindow::OnCreate()
     UpdateWindowIcon();
     m_Styled = IsAppThemed();
     m_Spec = m_Styled && CabinetSpecLayout();
+    m_Win7 = m_Styled && !m_Spec && CabinetWin7Layout();
     CreateBands();
     InitializeUserFolders();
     CreateNavigationPane();
@@ -721,7 +756,7 @@ CCabinetWindow::UpdateWindowIcon()
 void
 CCabinetWindow::ExtendFrame()
 {
-    MARGINS margins = { 0, 0, ClientCaption() ? TabStripHeight() : 0, 0 };
+    MARGINS margins = { 0, 0, ClientCaption() ? (m_Win7 ? AddressBottom() : TabStripHeight()) : 0, 0 };
 
     if (m_Spec && ClientCaption())
     {
@@ -872,8 +907,16 @@ CCabinetWindow::PaintBackground(HDC dc)
 
         StretchDIBits(dc, 0, TabStripHeight() - 1, client.right, 1, 0, 0, 1, 1, &pixel, &info, DIB_RGB_COLORS, SRCCOPY);
     }
+    if (m_Win7 && ClientCaption())
+    {
+        /* The address row is frame glass too */
+        RECT glass = { 0, 0, client.right, AddressBottom() };
+        FillRect(dc, &glass, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    }
     bands[0] = { TabStripHeight(), AddressBottom() - 1, palette.Band };
     bands[1] = { AddressBottom() - 1, AddressBottom(), palette.BandBottom };
+    if (m_Win7 && ClientCaption())
+        bands[0].Bottom = bands[1].Bottom = bands[0].Top;
     bands[2] = { AddressBottom(), CommandBottom() - 1, palette.Command };
     bands[3] = { CommandBottom() - 1, CommandBottom(), palette.CommandBottom };
     bands[4] = { CommandBottom(), (int)client.bottom, palette.Body };
@@ -913,7 +956,7 @@ CCabinetWindow::PaintBackground(HDC dc)
         DeleteObject(brush);
     }
     SetRect(&hit, 0, TabStripHeight(), client.right, AddressBottom() - 1);
-    if (IsAppThemed() && IntersectRect(&hit, &hit, &clip))
+    if (!(m_Win7 && ClientCaption()) && IsAppThemed() && IntersectRect(&hit, &hit, &clip))
     {
         TRIVERTEX vertex[2] = {
             { 0, 0, (COLOR16)(GetRValue(palette.Band) << 8), (COLOR16)(GetGValue(palette.Band) << 8),
@@ -964,6 +1007,20 @@ CCabinetWindow::FitCommandBar(int width)
     SendMessageW(m_CommandBar, WM_SETREDRAW, FALSE, 0);
     for (UINT i = 0; i < _countof(Order); i++)
         SendMessageW(m_CommandBar, TB_HIDEBUTTON, Order[i], MAKELONG(FALSE, 0));
+    if (m_Win7)
+    {
+        /* Organize, New and View only: the other commands are in the Organize menu */
+        for (UINT i = 0; i < _countof(Order); i++)
+        {
+            BOOL keep = Order[i] == IDC_COMMAND(CabinetCommand::View) || Order[i] == IDC_COMMAND(CabinetCommand::NewItem);
+
+            SendMessageW(m_CommandBar, TB_HIDEBUTTON, Order[i], MAKELONG(!keep, 0));
+        }
+        SendMessageW(m_CommandBar, TB_HIDEBUTTON, IDC_COMMAND(CabinetCommand::More), MAKELONG(FALSE, 0));
+        SendMessageW(m_CommandBar, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(m_CommandBar, NULL, TRUE);
+        return;
+    }
     if (m_Spec)
     {
         SIZE size = { 0, 0 };
@@ -1006,7 +1063,7 @@ CCabinetWindow::OnSize()
         return;
     }
     GetClientRect(m_hwnd, &client);
-    ShowWindow(m_TabBand->Window(), m_Styled ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(m_TabBand->Window(), m_Styled && !(m_Win7 && m_TabCount <= 1) ? SW_SHOWNA : SW_HIDE);
     MoveWindow(m_TabBand->Window(), 0, 0, max(0, (int)client.right - CaptionButtonsWidth() - Scale(8)), TabStripHeight(),
                TRUE);
     m_TabBand->SetShadeBottom(AddressBottom() - 1);
@@ -2063,7 +2120,7 @@ CCabinetWindow::SyncTabs()
         items[i].IconIndex = m_Tabs[i].IconIndex;
     }
     m_TabBand->SetTabs(items, m_TabCount, m_ActiveTab);
-    if (m_Spec && (m_TabCount > 1) != (IsWindowVisible(m_TabBand->Window()) != FALSE))
+    if ((m_Spec || m_Win7) && (m_TabCount > 1) != (IsWindowVisible(m_TabBand->Window()) != FALSE))
     {
         ExtendFrame();
         OnSize();
@@ -5368,8 +5425,11 @@ CCabinetWindow::PaintDropButton(NMTBCUSTOMDRAW *draw, const CabinetPalette &pale
     info.cchText = _countof(text);
     SendMessageW(m_CommandBar, TB_GETBUTTONINFOW, draw->nmcd.dwItemSpec, (LPARAM)&info);
     CabinetToolbarCustomDraw(draw, palette.Command);
-    ImageList_Draw(m_Images[disabled ? 3 : 2], info.iImage, dc, x, (rc.top + rc.bottom - icon) / 2, ILD_TRANSPARENT);
-    x += icon + Scale(8);
+    if (!m_Win7)
+    {
+        ImageList_Draw(m_Images[disabled ? 3 : 2], info.iImage, dc, x, (rc.top + rc.bottom - icon) / 2, ILD_TRANSPARENT);
+        x += icon + Scale(8);
+    }
     old = SelectObject(dc, (HFONT)SendMessageW(m_CommandBar, WM_GETFONT, 0, 0));
     GetTextExtentPoint32W(dc, text, lstrlenW(text), &extent);
     SetRect(&label, x, rc.top, x + extent.cx, rc.bottom);
@@ -5456,7 +5516,8 @@ CCabinetWindow::OnNotify(NMHDR *header)
                 }
                 if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && header->hwndFrom == m_CommandBar &&
                     (id == IDC_COMMAND(CabinetCommand::NewItem) || id == IDC_COMMAND(CabinetCommand::Sort) ||
-                     id == IDC_COMMAND(CabinetCommand::View)))
+                     id == IDC_COMMAND(CabinetCommand::View) ||
+                     (m_Win7 && id == IDC_COMMAND(CabinetCommand::More))))
                 {
                     PaintDropButton(draw, palette);
                     return CDRF_SKIPDEFAULT;
@@ -5469,6 +5530,20 @@ CCabinetWindow::OnNotify(NMHDR *header)
 
                     CabinetToolbarCustomDraw(draw, palette.Band);
                     SendMessageW(m_NavBar, TB_GETBUTTONINFOW, id, (LPARAM)&info);
+                    if (m_Win7 && (id == IDC_COMMAND(CabinetCommand::Back) || id == IDC_COMMAND(CabinetCommand::Forward)))
+                    {
+                        UINT item = draw->nmcd.uItemState;
+                        int orb = min(Scale(28), min((int)(rc.right - rc.left), (int)(rc.bottom - rc.top)));
+                        RECT disc = { (rc.left + rc.right - orb) / 2, (rc.top + rc.bottom - orb) / 2, 0, 0 };
+
+                        disc.right = disc.left + orb;
+                        disc.bottom = disc.top + orb;
+                        CabinetPaintOrb(draw->nmcd.hdc, disc, (item & CDIS_DISABLED) ? 3 : (item & CDIS_SELECTED) ? 2 :
+                                        (item & CDIS_HOT) ? 1 : 0);
+                        ImageList_Draw(m_Images[(item & CDIS_DISABLED) ? 1 : 0], info.iImage, draw->nmcd.hdc,
+                                       (rc.left + rc.right - icon) / 2, (rc.top + rc.bottom - icon) / 2, ILD_TRANSPARENT);
+                        return CDRF_SKIPDEFAULT;
+                    }
                     ImageList_Draw(m_Images[(draw->nmcd.uItemState & CDIS_DISABLED) ? 1 : 0], info.iImage, draw->nmcd.hdc,
                                    (rc.left + rc.right - icon) / 2, (rc.top + rc.bottom - icon) / 2, ILD_TRANSPARENT);
                     return CDRF_SKIPDEFAULT;
@@ -5739,6 +5814,8 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
                 SendMessageW(m_Status, WM_THEMECHANGED, 0, 0);
             m_Styled = IsAppThemed();
             m_Spec = m_Styled && CabinetSpecLayout();
+            m_Win7 = m_Styled && !m_Spec && CabinetWin7Layout();
+            SendMessageW(m_NavBar, TB_HIDEBUTTON, IDC_COMMAND(CabinetCommand::Up), MAKELONG(m_Win7, 0));
             UpdateWindowIcon();
             UpdateFonts();
             RefreshGlyphs();

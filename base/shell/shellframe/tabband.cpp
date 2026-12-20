@@ -62,6 +62,7 @@ GetBandPalette(BandPalette *palette)
     palette->SelectionText = GetSysColor(COLOR_HIGHLIGHTTEXT);
     palette->SchemeSelection = FALSE;
     palette->SpecSelection = FALSE;
+    palette->Win7Layout = FALSE;
     palette->Classic = FALSE;
     if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
         (contrast.dwFlags & HCF_HIGHCONTRASTON))
@@ -83,6 +84,7 @@ GetBandPalette(BandPalette *palette)
         palette->SelectionText = shell.AccentText;
         palette->SchemeSelection = shell.SchemeSelection;
         palette->SpecSelection = shell.SpecSelection;
+        palette->Win7Layout = shell.Win7Layout && !shell.SpecSelection;
         return;
     }
     if (!IsAppThemed())

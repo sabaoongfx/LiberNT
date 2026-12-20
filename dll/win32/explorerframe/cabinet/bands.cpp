@@ -69,6 +69,42 @@ AddRoundRect(Gdiplus::GraphicsPath &path, const Gdiplus::RectF &rc, float radius
 }
 
 void
+CabinetPaintOrb(HDC dc, const RECT &rc, int state)
+{
+    using namespace Gdiplus;
+    static const struct { BYTE Top[3]; BYTE Bottom[3]; BYTE Ring[3]; } Tones[4] =
+    {
+        { { 0xF4, 0xF8, 0xFD }, { 0xC4, 0xD7, 0xEE }, { 0x45, 0x63, 0x8C } },
+        { { 0xE6, 0xF5, 0xFF }, { 0x7D, 0xBC, 0xEE }, { 0x2E, 0x6D, 0xB4 } },
+        { { 0xA9, 0xCF, 0xF0 }, { 0x4B, 0x8F, 0xD0 }, { 0x25, 0x4F, 0x86 } },
+        { { 0xE9, 0xEE, 0xF4 }, { 0xD0, 0xD8, 0xE2 }, { 0x9A, 0xA8, 0xBA } },
+    };
+    const auto &tone = Tones[state & 3];
+    BYTE alpha = state == 3 ? 190 : 255;
+    Graphics graphics(dc);
+    RectF face((REAL)rc.left + 0.5f, (REAL)rc.top + 0.5f, (REAL)(rc.right - rc.left) - 1.0f,
+               (REAL)(rc.bottom - rc.top) - 1.0f);
+    RectF shine(face.X + face.Width * 0.14f, face.Y + 1.0f, face.Width * 0.72f, face.Height * 0.46f);
+
+    graphics.SetSmoothingMode(SmoothingModeAntiAlias);
+    {
+        LinearGradientBrush body(PointF(face.X, face.Y), PointF(face.X, face.Y + face.Height),
+                                 Color(alpha, tone.Top[0], tone.Top[1], tone.Top[2]),
+                                 Color(alpha, tone.Bottom[0], tone.Bottom[1], tone.Bottom[2]));
+        Pen ring(Color(alpha, tone.Ring[0], tone.Ring[1], tone.Ring[2]), 1.2f);
+
+        graphics.FillEllipse(&body, face);
+        graphics.DrawEllipse(&ring, face);
+    }
+    {
+        LinearGradientBrush gloss(PointF(shine.X, shine.Y), PointF(shine.X, shine.Y + shine.Height),
+                                  Color(state == 3 ? 70 : 170, 255, 255, 255), Color(0, 255, 255, 255));
+
+        graphics.FillEllipse(&gloss, shine);
+    }
+}
+
+void
 CabinetFillRound(HDC dc, const RECT &rc, int radius, COLORREF color)
 {
     int width = rc.right - rc.left, height = rc.bottom - rc.top;

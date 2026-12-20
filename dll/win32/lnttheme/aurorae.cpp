@@ -29,10 +29,14 @@ struct AuroraeDecoration
     double TitleHeight;
     double ButtonWidth;
     double ButtonWidthMenu;
+    double ButtonWidthMinimize;
+    double ButtonWidthMaximize;
+    double ButtonWidthClose;
     double ButtonHeight;
     double ButtonSpacing;
     double ButtonMarginTop;
     double Padding[4];
+    double Border[3];
     int TitleAlignment;
     bool Glass;
     double GlassBlur;
@@ -94,9 +98,15 @@ OpenAurorae(const std::wstring &Name)
     Result->TitleHeight = Rc.Number("Layout", "TitleHeight", 20);
     Result->ButtonWidth = Rc.Number("Layout", "ButtonWidth", 20);
     Result->ButtonWidthMenu = Rc.Number("Layout", "ButtonWidthMenu", Result->ButtonWidth);
+    Result->ButtonWidthMinimize = Rc.Number("Layout", "ButtonWidthMinimize", Result->ButtonWidth);
+    Result->ButtonWidthMaximize = Rc.Number("Layout", "ButtonWidthMaximizeRestore", Result->ButtonWidth);
+    Result->ButtonWidthClose = Rc.Number("Layout", "ButtonWidthClose", Result->ButtonWidth);
     Result->ButtonHeight = Rc.Number("Layout", "ButtonHeight", 20);
     Result->ButtonSpacing = Rc.Number("Layout", "ButtonSpacing", 5);
     Result->ButtonMarginTop = Rc.Number("Layout", "ButtonMarginTop", 0);
+    Result->Border[0] = Rc.Number("Layout", "BorderLeft", 0);
+    Result->Border[1] = Rc.Number("Layout", "BorderRight", 0);
+    Result->Border[2] = Rc.Number("Layout", "BorderBottom", 0);
     Result->Padding[0] = Rc.Number("Layout", "PaddingLeft", 0);
     Result->Padding[1] = Rc.Number("Layout", "PaddingTop", 0);
     Result->Padding[2] = Rc.Number("Layout", "PaddingRight", 0);
@@ -136,6 +146,9 @@ AuroraeCaptionMetrics(AuroraeDecoration *Decoration, UINT Dpi, PLNT_CAPTION_METR
 
     Metrics->ButtonSize = ButtonHeight;
     Metrics->ButtonWidth = Scaled(Decoration->ButtonWidth, Dpi);
+    Metrics->MinimizeWidth = Scaled(Decoration->ButtonWidthMinimize, Dpi);
+    Metrics->MaximizeWidth = Scaled(Decoration->ButtonWidthMaximize, Dpi);
+    Metrics->CloseWidth = Scaled(Decoration->ButtonWidthClose, Dpi);
     Metrics->ButtonSpacing = Scaled(Decoration->ButtonSpacing, Dpi);
     Metrics->SideMargin = Scaled(Decoration->TitleEdgeRight, Dpi);
     Metrics->TitleMargin = Scaled(Decoration->TitleEdgeLeft, Dpi) + Scaled(Decoration->TitleBorderLeft, Dpi);
@@ -145,8 +158,9 @@ AuroraeCaptionMetrics(AuroraeDecoration *Decoration, UINT Dpi, PLNT_CAPTION_METR
     Metrics->IconGap = Scaled(Decoration->TitleBorderLeft, Dpi);
     Metrics->TopMargin = Top + Margin;
     Metrics->BottomMargin = Title - Metrics->TopMargin - ButtonHeight;
-    /* FIXME: the BorderSize of kwinrc is not read; the frame behaves as NoSides */
-    Metrics->Border = 0;
+    /* The sides of the frame are as wide as the widest of the Border values of the theme. The BorderSize of kwinrc is
+       not read: a theme without borders has a frame that behaves as NoSides. */
+    Metrics->Border = Scaled((std::max)({ Decoration->Border[0], Decoration->Border[1], Decoration->Border[2] }), Dpi);
     return S_OK;
 }
 
