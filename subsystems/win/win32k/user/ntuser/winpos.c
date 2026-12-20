@@ -315,6 +315,7 @@ BOOL FASTCALL ActivateOtherWindowMin(PWND Wnd)
 
        while(pWndSetActive)
        {
+          ERR("NA_TRACE AOWM scan wnd=%p ex=%08lx st=%08lx\n", UserHMGetHandle(pWndSetActive), pWndSetActive->ExStyle, pWndSetActive->style);
           if ( VerifyWnd(pWndSetActive) &&
               !(pWndSetActive->ExStyle & WS_EX_NOACTIVATE) &&
                (pWndSetActive->style & (WS_VISIBLE|WS_DISABLED)) == WS_VISIBLE &&
@@ -360,7 +361,7 @@ BOOL FASTCALL ActivateOtherWindowMin(PWND Wnd)
     if ((pWndSetActive = pWndTemp))
     {
        UserRefObjectCo(pWndSetActive, &Ref);
-       //ERR("ActivateOtherWindowMin Set FG 2\n");
+       ERR("NA_TRACE AOWM pick2 wnd=%p\n", UserHMGetHandle(pWndSetActive));
        co_WinPosSetOtherForegroundWindow(pWndSetActive);
        UserDerefObjectCo(pWndSetActive);
        //ERR("AOWM 3 Exit Good %p\n", UserHMGetHandle(pWndSetActive));
@@ -400,6 +401,7 @@ co_WinPosActivatePreviousForeground(PWND Wnd, BOOL bDestroy)
    UINT Depth;
    BOOL Ret;
 
+   ERR("NA_TRACE APF wnd=%p prev=%p fg=%p\n", UserHMGetHandle(Wnd), ghwndForegroundPrev, ghwndForeground);
    if (!gpqForeground || gpqForeground->spwndActive != Wnd ||
        ghwndForeground != UserHMGetHandle(Wnd) || !ghwndForegroundPrev)
       return FALSE;
@@ -3900,13 +3902,16 @@ co_WinPosShowWindow(PWND Wnd, INT Cmd)
           PWND Owner = (Cmd == SW_HIDE && (Wnd->style & WS_POPUP) && Wnd->spwndOwner) ?
                        UserGetAncestor(Wnd->spwndOwner, GA_ROOT) : NULL;
 
+          ERR("NA_TRACE hide cmd=%d wnd=%p\n", Cmd, UserHMGetHandle(Wnd));
           if (UserIsDesktopWindow(Wnd->spwndParent) && !can_activate_window(Owner))
           {
               if (!(Cmd == SW_HIDE && co_WinPosActivatePreviousForeground(Wnd, FALSE)) &&
                   !ActivateOtherWindowMin(Wnd))
               {
+                ERR("NA_TRACE hide -> ActivateOtherWindow\n");
                 co_WinPosActivateOtherWindow(Wnd);
               }
+              else ERR("NA_TRACE hide -> prev or AOWM\n");
           }
           else
           {
