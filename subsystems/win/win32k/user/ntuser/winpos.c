@@ -316,7 +316,7 @@ BOOL FASTCALL ActivateOtherWindowMin(PWND Wnd)
        while(pWndSetActive)
        {
           if ( VerifyWnd(pWndSetActive) &&
-              !(pWndSetActive->ExStyle & WS_EX_NOACTIVATE) &&
+              (!(pWndSetActive->ExStyle & WS_EX_NOACTIVATE) || pWndSetActive == pti->MessageQueue->spwndActivePrev) &&
                (pWndSetActive->style & (WS_VISIBLE|WS_DISABLED)) == WS_VISIBLE &&
                (!(pWndSetActive->style & WS_ICONIC) /* FIXME MinMax pos? */ ) )
           {
@@ -412,7 +412,7 @@ co_WinPosActivatePreviousForeground(PWND Wnd, BOOL bDestroy)
    if (!WndPrev || WndPrev == Wnd || WndPrev->head.rpdesk != Wnd->head.rpdesk ||
        !WndPrev->spwndParent || !UserIsDesktopWindow(WndPrev->spwndParent) ||
        (WndPrev->style & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE)) != WS_VISIBLE ||
-       (WndPrev->ExStyle & WS_EX_NOACTIVATE) || (WndPrev->state & WNDS_DESTROYED))
+       (WndPrev->state & WNDS_DESTROYED))
       return FALSE;
 
    if (bDestroy)
