@@ -57,7 +57,7 @@ jobs:
       BUILD_TYPE: ${{ matrix.build || 'debug' }}
       LIVE_CD: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
       CCACHE_KEY: ccache-${{ matrix.build == 'release' && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
-      CCACHE_SEED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      CCACHE_SEED: false
     steps:
     - name: Free disk space
       run: |
@@ -174,6 +174,12 @@ jobs:
           -DENABLE_CCACHE=1 $CODESIGN_FLAGS
         ENV_NAME=$([ "${{matrix.compiler}}" = "clang" ] && echo Clang || echo GCC)
         echo "outdir=output-$ENV_NAME-${{matrix.arch}}-$BUILD_TYPE" >> "$GITHUB_OUTPUT"
+
+    - name: Pin the Mesa feed (throwaway CI branch only)
+      run: |
+        git -C submodules/mesa fetch --unshallow origin ros-dev
+        git -C submodules/mesa checkout --detach 37d25f8ca821173b30a9708da4f357019e164d83
+        git -C submodules/mesa log --oneline -1
 
     - name: Build submodules
       run: |
