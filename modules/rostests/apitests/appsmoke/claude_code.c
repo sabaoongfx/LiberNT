@@ -34,7 +34,139 @@ typedef struct
     char Text[65536];
 } SCREEN;
 
+typedef struct
+{
+    PCLOSE_PSEUDO_CONSOLE Close;
+    HPCON Console;
+} CONSOLE_CLOSE;
+
+typedef enum
+{
+    ValueInherited,
+    ValueDirectory,
+    ValueOne
+} VALUE_SOURCE;
+
 static SCREEN Screen;
+static CONSOLE_CLOSE ConsoleClose;
+static WCHAR Environment[65536];
+
+static BOOL BuildEnvironment(const WCHAR *Directory)
+{
+    static const struct
+    {
+        const WCHAR *Name;
+        VALUE_SOURCE Source;
+    } Variables[] =
+    {
+        { L"APPDATA", ValueDirectory },
+        { L"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", ValueOne },
+        { L"CLAUDE_CODE_GIT_BASH_PATH", ValueInherited },
+        { L"CLAUDE_CONFIG_DIR", ValueDirectory },
+        { L"ComSpec", ValueInherited },
+        { L"DISABLE_AUTOUPDATER", ValueOne },
+        { L"HOME", ValueDirectory },
+        { L"LOCALAPPDATA", ValueDirectory },
+        { L"NUMBER_OF_PROCESSORS", ValueInherited },
+        { L"OS", ValueInherited },
+        { L"Path", ValueInherited },
+        { L"PATHEXT", ValueInherited },
+        { L"PROCESSOR_ARCHITECTURE", ValueInherited },
+        { L"ProgramData", ValueInherited },
+        { L"ProgramFiles", ValueInherited },
+        { L"ProgramFiles(x86)", ValueInherited },
+        { L"SystemDrive", ValueInherited },
+        { L"SystemRoot", ValueInherited },
+        { L"TEMP", ValueDirectory },
+        { L"TMP", ValueDirectory },
+        { L"USERPROFILE", ValueDirectory },
+        { L"windir", ValueInherited },
+    };
+    DWORD Used = 0, Left, Name, Length;
+    const WCHAR *Value;
+    UINT Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Variables); Index++)
+    {
+        Left = ARRAYSIZE(Environment) - 1 - Used;
+        Name = lstrlenW(Variables[Index].Name) + 1;
+        if (Name >= Left)
+            return FALSE;
+        if (Variables[Index].Source == ValueInherited)
+        {
+            SetLastError(ERROR_SUCCESS);
+            Length = GetEnvironmentVariableW(Variables[Index].Name, Environment + Used + Name, Left - Name);
+            if (!Length && GetLastError() == ERROR_ENVVAR_NOT_FOUND)
+                continue;
+            if ((!Length && GetLastError() != ERROR_SUCCESS) || Length >= Left - Name)
+                return FALSE;
+        }
+        else
+        {
+            Value = Variables[Index].Source == ValueDirectory ? Directory : L"1";
+            Length = lstrlenW(Value);
+            if (Length >= Left - Name)
+                return FALSE;
+            memcpy(Environment + Used + Name, Value, (Length + 1) * sizeof(WCHAR));
+        }
+        memcpy(Environment + Used, Variables[Index].Name, (Name - 1) * sizeof(WCHAR));
+        Environment[Used + Name - 1] = L'=';
+        Used += Name + Length + 1;
+    }
+    Environment[Used] = 0;
+    return TRUE;
+}
+
+static DWORD TimeLeft(ULONGLONG Deadline)
+{
+    ULONGLONG Now = GetTickCount64();
+
+    return Now < Deadline ? (DWORD)(Deadline - Now) : 0;
+}
+
+static HANDLE StartInJob(WCHAR *Command, DWORD Flags, BOOL Inherit, const WCHAR *Directory, STARTUPINFOW *Startup,
+                         PROCESS_INFORMATION *Process)
+{
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits;
+    HANDLE Job;
+
+    memset(&Limits, 0, sizeof(Limits));
+    Limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    Job = CreateJobObjectW(NULL, NULL);
+    if (!Job || !SetInformationJobObject(Job, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)))
+    {
+        ok(FALSE, "Creating the job failed with %lu\n", GetLastError());
+        if (Job)
+            CloseHandle(Job);
+        return NULL;
+    }
+    if (!CreateProcessW(NULL, Command, NULL, NULL, Inherit, Flags | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                        Environment, Directory, Startup, Process))
+    {
+        ok(FALSE, "%ls: CreateProcessW failed with %lu\n", Command, GetLastError());
+        CloseHandle(Job);
+        return NULL;
+    }
+    if (!AssignProcessToJobObject(Job, Process->hProcess) || ResumeThread(Process->hThread) == ~0u)
+    {
+        ok(FALSE, "%ls: starting in the job failed with %lu\n", Command, GetLastError());
+        TerminateProcess(Process->hProcess, 1);
+        CloseHandle(Process->hThread);
+        CloseHandle(Process->hProcess);
+        CloseHandle(Job);
+        return NULL;
+    }
+    return Job;
+}
+
+static void EndJob(HANDLE Job, PROCESS_INFORMATION *Process)
+{
+    ok(TerminateJobObject(Job, 1), "TerminateJobObject failed with %lu\n", GetLastError());
+    ok(WaitForSingleObject(Process->hProcess, HANG_GUARD_MS) == WAIT_OBJECT_0, "The process survived its job\n");
+    CloseHandle(Process->hThread);
+    CloseHandle(Process->hProcess);
+    CloseHandle(Job);
+}
 
 static BOOL RunClaude(const WCHAR *Claude, const WCHAR *Arguments, const WCHAR *Directory,
                       char *Output, DWORD Size, DWORD *ExitCode)
@@ -43,7 +175,7 @@ static BOOL RunClaude(const WCHAR *Claude, const WCHAR *Arguments, const WCHAR *
     WCHAR Command[MAX_PATH + 64], Path[MAX_PATH];
     PROCESS_INFORMATION Process;
     STARTUPINFOW Startup;
-    HANDLE File, Null;
+    HANDLE File, Null, Job;
     DWORD Count = 0;
     BOOL Finished = FALSE;
 
@@ -67,20 +199,16 @@ static BOOL RunClaude(const WCHAR *Claude, const WCHAR *Arguments, const WCHAR *
         Startup.hStdInput = Null;
         Startup.hStdOutput = File;
         Startup.hStdError = File;
-        if (CreateProcessW(NULL, Command, NULL, NULL, TRUE, 0, NULL, Directory, &Startup, &Process))
+        Job = StartInJob(Command, 0, TRUE, Directory, &Startup, &Process);
+        if (Job)
         {
-            if (WaitForSingleObject(Process.hProcess, INFINITE) == WAIT_OBJECT_0)
+            if (WaitForSingleObject(Process.hProcess, HANG_GUARD_MS) == WAIT_OBJECT_0)
                 Finished = GetExitCodeProcess(Process.hProcess, ExitCode);
-            CloseHandle(Process.hThread);
-            CloseHandle(Process.hProcess);
+            EndJob(Job, &Process);
             SetFilePointer(File, 0, NULL, FILE_BEGIN);
             if (!ReadFile(File, Output, Size - 1, &Count, NULL))
                 Count = 0;
             Output[Count] = 0;
-        }
-        else
-        {
-            ok(FALSE, "%ls: CreateProcessW failed with %lu\n", Arguments, GetLastError());
         }
     }
     if (File != INVALID_HANDLE_VALUE)
@@ -155,36 +283,50 @@ static DWORD WINAPI ReadScreen(void *Context)
     return 0;
 }
 
+static DWORD WINAPI CloseConsole(void *Context)
+{
+    CONSOLE_CLOSE *Request = Context;
+
+    Request->Close(Request->Console);
+    return 0;
+}
+
 static BOOL WaitForScreen(HANDLE Process, const char *Text)
 {
     HANDLE Handles[2] = { Screen.Changed, Process };
+    ULONGLONG Deadline = GetTickCount64() + HANG_GUARD_MS;
     DWORD Wait;
     BOOL Found;
 
     do
     {
-        Wait = WaitForMultipleObjects(ARRAYSIZE(Handles), Handles, FALSE, HANG_GUARD_MS);
+        Wait = WaitForMultipleObjects(ARRAYSIZE(Handles), Handles, FALSE, TimeLeft(Deadline));
         EnterCriticalSection(&Screen.Lock);
         Found = strstr(Screen.Text, Text) != NULL;
         LeaveCriticalSection(&Screen.Lock);
-    } while (!Found && Wait == WAIT_OBJECT_0);
+    } while (!Found && Wait == WAIT_OBJECT_0 && TimeLeft(Deadline));
 
-    EnterCriticalSection(&Screen.Lock);
-    ok(Found, "No '%s' on the screen, wait %lu, last text '%s'\n", Text, Wait,
-       Screen.Text + (Screen.Length > 300 ? Screen.Length - 300 : 0));
-    LeaveCriticalSection(&Screen.Lock);
     return Found;
 }
 
-static void RunInteractive(const WCHAR *Claude, const WCHAR *Directory, HPCON Console, HANDLE Input,
-                           PCLOSE_PSEUDO_CONSOLE Close)
+static void CheckScreen(BOOL Found, const char *Text)
+{
+    EnterCriticalSection(&Screen.Lock);
+    ok(Found, "No '%s' on the screen, last text '%s'\n", Text,
+       Screen.Text + (Screen.Length > 300 ? Screen.Length - 300 : 0));
+    LeaveCriticalSection(&Screen.Lock);
+}
+
+static BOOL RunInteractive(const WCHAR *Claude, const WCHAR *Directory, HANDLE Input, HANDLE Reader)
 {
     PROCESS_INFORMATION Process;
     STARTUPINFOEXW Startup;
     WCHAR Command[MAX_PATH + 3];
+    HANDLE Job = NULL, Closer;
+    ULONGLONG Deadline;
     SIZE_T Size = 0;
     DWORD Written;
-    BOOL Started = FALSE;
+    BOOL Closed = FALSE, Welcome = FALSE, Offline, Drained;
 
     memset(&Startup, 0, sizeof(Startup));
     Startup.StartupInfo.cb = sizeof(Startup);
@@ -196,11 +338,11 @@ static void RunInteractive(const WCHAR *Claude, const WCHAR *Directory, HPCON Co
     Startup.lpAttributeList = HeapAlloc(GetProcessHeap(), 0, Size);
     if (Startup.lpAttributeList && InitializeProcThreadAttributeList(Startup.lpAttributeList, 1, 0, &Size))
     {
-        if (UpdateProcThreadAttribute(Startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, Console,
-                                      sizeof(Console), NULL, NULL))
-            Started = CreateProcessW(NULL, Command, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT, NULL,
-                                     Directory, &Startup.StartupInfo, &Process);
-        ok(Started, "Starting in the pseudo console failed with %lu\n", GetLastError());
+        if (UpdateProcThreadAttribute(Startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                                      ConsoleClose.Console, sizeof(ConsoleClose.Console), NULL, NULL))
+            Job = StartInJob(Command, EXTENDED_STARTUPINFO_PRESENT, FALSE, Directory, &Startup.StartupInfo, &Process);
+        else
+            ok(FALSE, "UpdateProcThreadAttribute failed with %lu\n", GetLastError());
         DeleteProcThreadAttributeList(Startup.lpAttributeList);
     }
     else
@@ -210,23 +352,47 @@ static void RunInteractive(const WCHAR *Claude, const WCHAR *Directory, HPCON Co
     if (Startup.lpAttributeList)
         HeapFree(GetProcessHeap(), 0, Startup.lpAttributeList);
 
-    if (Started && WaitForScreen(Process.hProcess, "Choosethetextstyle"))
+    if (Job)
+        Welcome = WaitForScreen(Process.hProcess, "Choosethetextstyle");
+    if (Welcome)
     {
         ok(WriteFile(Input, "\r", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
-        WaitForScreen(Process.hProcess, "Selectloginmethod");
+        CheckScreen(WaitForScreen(Process.hProcess, "Selectloginmethod"), "Selectloginmethod");
     }
 
-    Close(Console);
-    if (Started)
+    Deadline = GetTickCount64() + HANG_GUARD_MS;
+    Closer = CreateThread(NULL, 0, CloseConsole, &ConsoleClose, 0, NULL);
+    ok(Closer != NULL, "Creating the closing thread failed with %lu\n", GetLastError());
+    if (Job)
     {
-        if (WaitForSingleObject(Process.hProcess, HANG_GUARD_MS) != WAIT_OBJECT_0)
-        {
-            ok(FALSE, "Closing the pseudo console did not end the process\n");
-            TerminateProcess(Process.hProcess, 1);
-        }
-        CloseHandle(Process.hThread);
-        CloseHandle(Process.hProcess);
+        ok(Closer && WaitForSingleObject(Process.hProcess, TimeLeft(Deadline)) == WAIT_OBJECT_0,
+           "Closing the pseudo console did not end the process\n");
+        EndJob(Job, &Process);
     }
+    if (Closer)
+    {
+        Closed = WaitForSingleObject(Closer, TimeLeft(Deadline)) == WAIT_OBJECT_0;
+        ok(Closed, "ClosePseudoConsole did not return\n");
+        CloseHandle(Closer);
+    }
+
+    Drained = WaitForSingleObject(Reader, TimeLeft(Deadline)) == WAIT_OBJECT_0;
+    ok(Drained, "The pseudo console output did not end\n");
+    if (!Drained)
+    {
+        CancelSynchronousIo(Reader);
+        Drained = WaitForSingleObject(Reader, HANG_GUARD_MS) == WAIT_OBJECT_0;
+    }
+    if (Job && !Welcome)
+    {
+        EnterCriticalSection(&Screen.Lock);
+        Offline = strstr(Screen.Text, "UnabletoconnecttoAnthropicservices") != NULL;
+        LeaveCriticalSection(&Screen.Lock);
+        CheckScreen(Offline, "Choosethetextstyle");
+        if (Offline)
+            skip("Claude Code has no connection, so it does not show its login menu\n");
+    }
+    return Closed && Drained;
 }
 
 static void CheckInteractive(const WCHAR *Claude, const WCHAR *Directory)
@@ -234,15 +400,14 @@ static void CheckInteractive(const WCHAR *Claude, const WCHAR *Directory)
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
     HANDLE InputRead = NULL, InputWrite = NULL, OutputWrite = NULL, Reader = NULL;
     PCREATE_PSEUDO_CONSOLE Create;
-    PCLOSE_PSEUDO_CONSOLE Close;
     COORD Size = { 120, 40 };
     HRESULT Result = E_FAIL;
-    HPCON Console;
+    BOOL Ended = TRUE;
 
     Create = (PCREATE_PSEUDO_CONSOLE)(PVOID)GetProcAddress(Kernel32, "CreatePseudoConsole");
-    Close = (PCLOSE_PSEUDO_CONSOLE)(PVOID)GetProcAddress(Kernel32, "ClosePseudoConsole");
-    ok(Create && Close, "The pseudo console functions are missing\n");
-    if (!Create || !Close)
+    ConsoleClose.Close = (PCLOSE_PSEUDO_CONSOLE)(PVOID)GetProcAddress(Kernel32, "ClosePseudoConsole");
+    ok(Create && ConsoleClose.Close, "The pseudo console functions are missing\n");
+    if (!Create || !ConsoleClose.Close)
         return;
 
     InitializeCriticalSection(&Screen.Lock);
@@ -254,7 +419,7 @@ static void CheckInteractive(const WCHAR *Claude, const WCHAR *Directory)
     ok(Reader != NULL, "Creating the pipes and their reader failed with %lu\n", GetLastError());
     if (Reader)
     {
-        Result = Create(Size, InputRead, OutputWrite, 0, &Console);
+        Result = Create(Size, InputRead, OutputWrite, 0, &ConsoleClose.Console);
         ok(Result == S_OK, "CreatePseudoConsole returned %#lx\n", Result);
     }
     if (InputRead)
@@ -262,12 +427,13 @@ static void CheckInteractive(const WCHAR *Claude, const WCHAR *Directory)
     if (OutputWrite)
         CloseHandle(OutputWrite);
     if (Result == S_OK)
-        RunInteractive(Claude, Directory, Console, InputWrite, Close);
+        Ended = RunInteractive(Claude, Directory, InputWrite, Reader);
+    else if (Reader)
+        Ended = WaitForSingleObject(Reader, HANG_GUARD_MS) == WAIT_OBJECT_0;
     if (Reader)
-    {
-        WaitForSingleObject(Reader, INFINITE);
         CloseHandle(Reader);
-    }
+    if (!Ended)
+        return;
     if (InputWrite)
         CloseHandle(InputWrite);
     if (Screen.Pipe)
@@ -279,20 +445,10 @@ static void CheckInteractive(const WCHAR *Claude, const WCHAR *Directory)
 
 START_TEST(claude_code)
 {
-    static const WCHAR *const Credentials[] =
-    {
-        L"ANTHROPIC_API_KEY",
-        L"ANTHROPIC_AUTH_TOKEN",
-        L"ANTHROPIC_BASE_URL",
-        L"CLAUDE_CODE_OAUTH_TOKEN",
-        L"CLAUDE_CODE_USE_BEDROCK",
-        L"CLAUDE_CODE_USE_FOUNDRY",
-        L"CLAUDE_CODE_USE_VERTEX",
-    };
     WCHAR Claude[MAX_PATH], Temp[MAX_PATH], Directory[MAX_PATH + 1];
     SHFILEOPSTRUCTW Delete;
     DWORD Length;
-    UINT Index;
+    int Result;
 
     Length = GetEnvironmentVariableW(L"APPSMOKE_CLAUDE", Claude, ARRAYSIZE(Claude));
     if (!Length || Length >= ARRAYSIZE(Claude))
@@ -302,29 +458,41 @@ START_TEST(claude_code)
     }
 
     Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
-    ok(Length && Length < ARRAYSIZE(Temp), "GetTempPathW returned %lu\n", Length);
+    if (!Length || Length >= ARRAYSIZE(Temp))
+    {
+        ok(FALSE, "GetTempPathW returned %lu\n", Length);
+        return;
+    }
     memset(Directory, 0, sizeof(Directory));
-    _snwprintf(Directory, MAX_PATH - 1, L"%lsapsmkcc%lu", Temp, GetCurrentProcessId());
+    if (_snwprintf(Directory, MAX_PATH - 1, L"%lsapsmkcc%lu", Temp, GetCurrentProcessId()) < 0)
+    {
+        ok(FALSE, "The temporary path is too long\n");
+        return;
+    }
     if (!CreateDirectoryW(Directory, NULL))
     {
         ok(FALSE, "CreateDirectoryW failed with %lu\n", GetLastError());
         return;
     }
 
-    for (Index = 0; Index < ARRAYSIZE(Credentials); Index++)
-        SetEnvironmentVariableW(Credentials[Index], NULL);
-    SetEnvironmentVariableW(L"CLAUDE_CONFIG_DIR", Directory);
-    SetEnvironmentVariableW(L"DISABLE_AUTOUPDATER", L"1");
-
-    CheckRun(Claude, L"--version", Directory, 0, "(Claude Code)");
-    CheckRun(Claude, L"--help", Directory, 0, "Usage: claude");
-    CheckRun(Claude, L"doctor", Directory, 0, "Search: OK");
-    CheckRun(Claude, L"-p hello", Directory, 1, "Not logged in");
-    CheckInteractive(Claude, Directory);
+    if (BuildEnvironment(Directory))
+    {
+        CheckRun(Claude, L"--version", Directory, 0, "(Claude Code)");
+        CheckRun(Claude, L"--help", Directory, 0, "Usage: claude");
+        CheckRun(Claude, L"doctor", Directory, 0, "Search: OK");
+        CheckRun(Claude, L"-p hello", Directory, 1, "Not logged in");
+        CheckInteractive(Claude, Directory);
+    }
+    else
+    {
+        ok(FALSE, "Building the environment failed with %lu\n", GetLastError());
+    }
 
     memset(&Delete, 0, sizeof(Delete));
     Delete.wFunc = FO_DELETE;
     Delete.pFrom = Directory;
     Delete.fFlags = FOF_NO_UI;
-    SHFileOperationW(&Delete);
+    Result = SHFileOperationW(&Delete);
+    ok(!Result && GetFileAttributesW(Directory) == INVALID_FILE_ATTRIBUTES, "Deleting %ls returned %#x\n", Directory,
+       Result);
 }
