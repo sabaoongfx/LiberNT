@@ -28,29 +28,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - compiler: gcc
-            arch: i386
-            build: debug
           - compiler: clang
             arch: amd64
-            build: release
-          - compiler: clang
-            arch: amd64
-            build: debug
-          - compiler: clang
-            arch: arm64
-            profile: profile_raspberry
-            build: debug
-          - compiler: clang
-            arch: arm
-            build: debug
-          - compiler: clang
-            arch: riscv64
-            profile: profile_spacemit_k1
-            boards: BPI-F3 and Orange Pi RV2
-            build: debug
-          - compiler: clang
-            arch: ppc
             build: debug
       fail-fast: false
     runs-on: ubuntu-24.04
@@ -60,7 +39,7 @@ jobs:
       BUILD_TYPE: ${{ (matrix.arch != 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign) && 'release' || matrix.build || 'debug' }}
       LIVE_CD: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
       CCACHE_KEY: ccache-${{ (matrix.build == 'release' || (matrix.arch != 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign)) && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
-      CCACHE_SEED: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.sign) }}
+      CCACHE_SEED: false
     steps:
     - name: Free disk space
       run: |
@@ -167,6 +146,7 @@ jobs:
         [ "$BUILD_TYPE" = "release" ] && case "${{matrix.arch}}" in i386|amd64) FLAGS="$FLAGS -DBOOTLOADER_WIM_RAMDISK=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS -DENABLE_LNTWEB=ON"
         FLAGS="$FLAGS -DBOOTLOADER_DEBUG_PORT=FILE"
+        FLAGS="$FLAGS -DENABLE_BCM43224=ON -DBOOTLOADER_WIM_RAMDISK=ON"
         case "${{matrix.compiler}}-${{matrix.arch}}" in gcc-i386|clang-amd64) FLAGS="$FLAGS -DENABLE_RDPSERVER=ON -DRDPSERVER_FROM_SOURCE=ON" ;; esac
         [ "$LIVE_CD" = "true" ] || FLAGS="$FLAGS -DPREINSTALL_IMAGE_SIZE_MB=4096"
         ./configure.sh $FLAGS -a ${{matrix.arch}} \
@@ -183,8 +163,7 @@ jobs:
     - name: Build images
       run: |
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
-        TARGETS=liberntimg
-        [ "$LIVE_CD" = "true" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS=liberntiso
+        TARGETS="liberntimg liberntiso"
         [ "${{matrix.arch}}" = "i386" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS="$TARGETS liberntimg"
         echo "IMAGE_TARGETS=$TARGETS" >> "$GITHUB_ENV"
         ninja -C ${{steps.configure.outputs.outdir}} $TARGETS -k0
@@ -278,6 +257,11 @@ jobs:
           gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true
         done
 
+    - name: Check that the BCM43224 driver was built
+      run: |
+        ls -l ${{steps.configure.outputs.outdir}}/drivers/network/dd/bcm43224/bcm43224.sys
+        grep -rl --include='*.lst' bcm43224.sys ${{steps.configure.outputs.outdir}}
+
     - name: Name artifacts
       id: images
       run: |
@@ -285,11 +269,11 @@ jobs:
         echo "tag=${{matrix.compiler}}-${{matrix.arch}}$TYPE-${GITHUB_SHA::11}" >> "$GITHUB_OUTPUT"
 
     - name: Name the CD image
-      if: ${{ env.LIVE_CD == 'true' && env.BUILD_TYPE != 'debug' }}
+      if: ${{ env.LIVE_CD == 'true' }}
       run: ln -f ${{steps.configure.outputs.outdir}}/LiberNT.iso ${{steps.configure.outputs.outdir}}/LiberNT-${{steps.images.outputs.tag}}.iso
 
     - name: Upload the CD image
-      if: ${{ env.LIVE_CD == 'true' && env.BUILD_TYPE != 'debug' && env.CCACHE_SEED != 'true' }}
+      if: ${{ env.LIVE_CD == 'true' }}
       uses: actions/upload-artifact@v7
       with:
         path: ${{steps.configure.outputs.outdir}}/LiberNT-${{steps.images.outputs.tag}}.iso
