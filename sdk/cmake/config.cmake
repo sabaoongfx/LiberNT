@@ -307,6 +307,8 @@ option(VALIDATE_COMPAT_BINARIES
        "Validate ARM64EC and WoW64 binaries after their nested builds." ${_validate_compat_default})
 unset(_validate_compat_default)
 
+option(ENABLE_BCM43224 "Whether to build the Broadcom BCM43224 PCIe Wi-Fi driver, which only identifies the adapter." OFF)
+
 option(ENABLE_RT2800USB "Whether to build the Ralink RT2870/RT2770 USB Wi-Fi driver." OFF)
 
 option(ENABLE_RTW8852BS "Whether to build the Realtek RTL8852BS SDIO Wi-Fi driver." OFF)

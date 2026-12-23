@@ -1,0 +1,80 @@
+; PROJECT:     LiberNT Broadcom BCM43224 Wi-Fi Driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     BCM43224 PCIe Wi-Fi miniport installation file
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = Net
+ClassGUID   = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider    = %LiberNT%
+DriverVer   = 12/24/2026,1.0.0.0
+CatalogFile = netbcm43224.cat
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%LiberNT% = Models,NTx86,NTamd64,NTarm64,NTRISCV64
+
+[Models.NTx86]
+%bcm.DeviceDesc% = bcm.ndi, PCI\VEN_14E4&DEV_4353
+
+[Models.NTamd64]
+%bcm.DeviceDesc% = bcm.ndi, PCI\VEN_14E4&DEV_4353
+
+[Models.NTarm64]
+%bcm.DeviceDesc% = bcm.ndi, PCI\VEN_14E4&DEV_4353
+
+[Models.NTRISCV64]
+%bcm.DeviceDesc% = bcm.ndi, PCI\VEN_14E4&DEV_4353
+
+[bcm.ndi]
+Characteristics = 0x84
+*IfType = 71
+*MediaType = 16
+*PhysicalMediaType = 9
+BusType         = 5
+AddReg          = bcm.reg
+CopyFiles       = bcm.CopyFiles
+
+[bcm.ndi.Services]
+AddService = bcm43224, 2, bcm.Service, bcm.EventLog
+
+[bcm.reg]
+HKR, ,                   *IfType,    0x00010001, 71
+HKR, ,                   *MediaType, 0x00010001, 16
+HKR, ,                   *PhysicalMediaType, 0x00010001, 9
+HKR, Ndi,               Service,    0, "bcm43224"
+HKR, Ndi\Interfaces,    UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces,    LowerRange, 0, "nativewifi"
+
+[bcm.CopyFiles]
+bcm43224.sys
+
+[bcm.Service]
+DisplayName    = %bcm.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\bcm43224.sys
+LoadOrderGroup = NDIS
+
+[bcm.EventLog]
+AddReg = bcm.EventLog.Reg
+
+[bcm.EventLog.Reg]
+HKR, , EventMessageFile, 0x00020000, "%%SystemRoot%%\System32\netevent.dll"
+HKR, , TypesSupported,   0x00010001, 7
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+bcm43224.sys = 1
+
+[Strings]
+LiberNT        = "LiberNT Team"
+bcm.DeviceDesc  = "Broadcom BCM43224 802.11n WiFi Adapter"
+bcm.ServiceDesc = "LiberNT Broadcom BCM43224 WiFi Driver"
+DiskName       = "LiberNT Broadcom BCM43224 WiFi Driver Installation Disk"

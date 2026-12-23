@@ -298,6 +298,14 @@ endmenu
 
 menu "System"
 
+config ENABLE_BCM43224
+    prompt "Broadcom BCM43224 PCIe Wi-Fi driver (identification only)"
+    type bool
+    default n
+    help
+      Build the bcm43224 miniport for Broadcom BCM43224 PCIe adapters. It
+      identifies the chip and reads its address; it has no radio support.
+
 config ENABLE_RT2800USB
     prompt "Ralink RT2870/RT2770 USB Wi-Fi driver"
     type bool
