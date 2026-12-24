@@ -63,6 +63,7 @@ struct View
     std::string PressId;
     BoxPositions Places;
     WheelTarget Wheel;
+    KeyTarget Keys;
     POINT Press = {};
     LONG Sequence = 0;
     LONG Adopted = 0;
@@ -755,6 +756,21 @@ ScrollBox(View *Self, const ScrollRequest &Request)
 }
 
 static void
+PressKey(View *Self, int Code, int Keys)
+{
+    RECT Client;
+    int Right, Down;
+
+    if (!Self->Document || Self->Owner->ThumbDrag())
+        return;
+    GetClientRect(Self->Hwnd, &Client);
+    if (Self->Keys.Press(Code, Keys))
+        BoxScrolled(Self);
+    else if (KeyDistance(Code, Keys, Client.bottom, Right, Down) && Down != 0)
+        ScrollTo(Self, Self->ScrollY + Down);
+}
+
+static void
 TurnWheel(View *Self, LPARAM Where, int Right, int Down)
 {
     POINT Point = { GET_X_LPARAM(Where), GET_Y_LPARAM(Where) };
@@ -1283,6 +1299,8 @@ Adopt(View *Self, LoadResult *Result)
     bool HadFocus = IsChild(Self->Hwnd, GetFocus()) != FALSE;
     litehtml::element::ptr Wheeled = Self->Wheel.Box();
     const char *WheeledId = Wheeled ? Wheeled->get_attr("data-lntid") : nullptr;
+    litehtml::element::ptr Keyed = Self->Keys.Box();
+    const char *KeyedId = Keyed ? Keyed->get_attr("data-lntid") : nullptr;
 
     /* TODO: a scroll bar that is being dragged is let go when a script redraws the page */
     if (OldOwner && OldOwner->ThumbDrag() && GetCapture() == Self->Hwnd)
@@ -1314,6 +1332,8 @@ Adopt(View *Self, LoadResult *Result)
             Self->Wheel.End();
     }
     Wheeled.reset();
+    Self->Keys.Replace(Keep && KeyedId ? FindElement(Self->Document->root(), KeyedId) : nullptr);
+    Keyed.reset();
     if (Self->Document)
     {
         Self->Owner->SetClickHandler(OnAnchor, Self);
@@ -1888,6 +1908,7 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                     BoxScrolled(Self);
                     return 0;
                 }
+                Self->Keys.Click(Self->Document, PointAt(Self, X, Y));
                 Self->PressId = IdAt(Self, X, Y);
                 Self->Press = { X, Y };
                 Self->Pressed = true;
@@ -1980,8 +2001,18 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             {
                 Self->Wheel.End();
                 PostKeyMessage(Self, Message, WParam, std::string());
+                if (Message == WM_KEYDOWN && !Self->Engine)
+                    PressKey(Self, (int)WParam, KeyState());
             }
             break;
+
+        case WM_GETDLGCODE:
+            return DLGC_WANTARROWS | DLGC_WANTCHARS;
+
+        case WM_LNTWEB_SCROLL_KEY:
+            if (Self && (LONG)WParam == Self->Sequence)
+                PressKey(Self, LOWORD(LParam), HIWORD(LParam));
+            return 0;
 
         case WM_SETFOCUS:
             if (Self && !IsChild(Hwnd, (HWND)WParam))
