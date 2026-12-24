@@ -13831,6 +13831,7 @@
             }
         }
         let html = "<!DOCTYPE html>" + document.documentElement.outerHTML;
+        html = html.replace(/(<noscript\b[^>]*>)[^<]*(?=<\/noscript>)/gi, "$1");
         if (browserPage)
             for (const el of elements)
                 if (el.localName === "style")
