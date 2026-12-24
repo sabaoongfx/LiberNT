@@ -1,0 +1,68 @@
+name: Windows 11 Claude Code test run
+on: push
+permissions: {}
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-11-arm
+            arch: amd64
+            platform: win32-x64
+            checksum: 3be5ad1bd64cb4da4e88828513d7a91d4e0c554571b70251a68fca162154ce18
+            vcvars: arm64_amd64
+          - os: windows-11-arm
+            arch: arm64
+            platform: win32-arm64
+            checksum: a1479046b237a67b56ab0824985c6225abcee996bb8f040dc02a884ff49e2f1c
+            vcvars: arm64
+          - os: windows-2025
+            arch: amd64
+            platform: win32-x64
+            checksum: 3be5ad1bd64cb4da4e88828513d7a91d4e0c554571b70251a68fca162154ce18
+            vcvars: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare Claude Code 2.1.357, offline, and the stubs
+        shell: pwsh
+        run: |
+          $v = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          "$((Get-CimInstance Win32_OperatingSystem).Caption) $($v.CurrentBuild).$($v.UBR) $env:PROCESSOR_ARCHITECTURE, test binary ${{ matrix.arch }}"
+          whoami; whoami /groups | Select-String 'Mandatory Label'
+          $dir = "$env:RUNNER_TEMP\claude"; New-Item -ItemType Directory $dir | Out-Null
+          Invoke-WebRequest "https://downloads.claude.ai/claude-code-releases/2.1.357/${{ matrix.platform }}/claude.exe" -OutFile "$dir\claude.exe"
+          $hash = (Get-FileHash "$dir\claude.exe").Hash
+          "claude.exe $hash"
+          if ($hash -ne '${{ matrix.checksum }}') { throw "claude.exe hash mismatch" }
+          New-NetFirewallRule -DisplayName 'appsmoke claude offline' -Direction Outbound -Program "$dir\claude.exe" -Action Block | Out-Null
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvarsall.bat`" ${{ matrix.vcvars }} >nul && cl /nologo /O1 stubs\stub.c /Fe:$dir\hang.exe && cl /nologo /O1 /DPRINT stubs\stub.c /Fe:$dir\print.exe"
+          if ($LASTEXITCODE) { throw "building the stubs failed" }
+          Get-FileHash "${{ matrix.arch }}\appsmoke_apitest.exe", "$dir\hang.exe", "$dir\print.exe" | Format-Table -AutoSize Hash, Path
+      - name: Run the test
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\claude"
+          $exe = ".\${{ matrix.arch }}\appsmoke_apitest.exe"
+          function Run($name, $program) {
+            "===== $name"
+            if ($program) { $env:APPSMOKE_CLAUDE = $program } else { Remove-Item Env:APPSMOKE_CLAUDE -ErrorAction SilentlyContinue }
+            $free = (Get-PSDrive ($env:TEMP.Substring(0,1))).Free
+            $t = [Diagnostics.Stopwatch]::StartNew()
+            & $exe claude_code 2>&1 | Select-Object -Last 40
+            "exit $LASTEXITCODE after $([int]$t.Elapsed.TotalSeconds) s"
+            "temporary folders left: $(@(Get-ChildItem $env:TEMP -Filter 'apsmkcc*' -ErrorAction SilentlyContinue).Count)"
+            "stub processes left: $(@(Get-Process hang, print -ErrorAction SilentlyContinue).Count)"
+            "free space change: $([int](((Get-PSDrive ($env:TEMP.Substring(0,1))).Free - $free) / 1MB)) MB"
+          }
+          foreach ($i in 1..3) { Run "claude.exe run $i" "$dir\claude.exe" }
+          Run 'whoami.exe' "$env:SystemRoot\System32\whoami.exe"
+          Run 'APPSMOKE_CLAUDE not set' $null
+          Run 'stub that hangs, with a child' "$dir\hang.exe"
+          Run 'stub that prints forever, with a child' "$dir\print.exe"
+          exit 0
