@@ -1,0 +1,24 @@
+name: Windows 11 test run
+on: push
+permissions: {}
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $v = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          "$((Get-CimInstance Win32_OperatingSystem).Caption) $($v.CurrentBuild).$($v.UBR) $env:PROCESSOR_ARCHITECTURE"
+          (Get-FileHash peblock_apitest.exe).Hash
+          foreach ($i in 1..3) {
+            foreach ($t in 'RtlDosPathNameToNtPathName_U_PebLock','RtlTryAcquirePebLock') { .\peblock_apitest.exe $t; "exit $LASTEXITCODE" }
+          }
+          exit 0
