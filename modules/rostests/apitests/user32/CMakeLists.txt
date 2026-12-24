@@ -24,6 +24,7 @@ list(APPEND SOURCE
     MinimizeSizeMessage.c
     MinimizeZOrder.c
     CallWindowProc.c
+    Caret.c
     CallbackCallerRegisters.c
     CallbackNesting.c
     ChangeDisplaySettingsReset.c
