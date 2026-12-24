@@ -4,6 +4,7 @@
 
 extern void func_CompositionInputSink(void);
 extern void func_DelegateInput(void);
+extern void func_FrameChangeParent(void);
 extern void func_FrameChangeUpdateRegion(void);
 extern void func_FrameworkExports(void);
 extern void func_LayeredHitTest(void);
@@ -293,6 +294,7 @@ const struct test winetest_testlist[] =
 {
     { "CompositionInputSink", func_CompositionInputSink },
     { "DelegateInput", func_DelegateInput },
+    { "FrameChangeParent", func_FrameChangeParent },
     { "FrameChangeUpdateRegion", func_FrameChangeUpdateRegion },
     { "FrameworkExports", func_FrameworkExports },
     { "LayeredHitTest", func_LayeredHitTest },
