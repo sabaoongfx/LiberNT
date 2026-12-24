@@ -10,9 +10,12 @@
 #include <shellapi.h>
 
 #define HANG_GUARD_MS 120000
+#define OUTPUT_CHUNK 4096
 
 typedef HRESULT (WINAPI *PCREATE_PSEUDO_CONSOLE)(COORD, HANDLE, HANDLE, DWORD, HPCON *);
 typedef void (WINAPI *PCLOSE_PSEUDO_CONSOLE)(HPCON);
+typedef void (*OUTPUT_SINK)(const BYTE *Data, DWORD Count, void *Context);
+typedef BOOL (*OUTPUT_DONE)(const void *Context);
 
 typedef enum
 {
@@ -26,9 +29,6 @@ typedef enum
 
 typedef struct
 {
-    HANDLE Pipe;
-    HANDLE Changed;
-    CRITICAL_SECTION Lock;
     SCREEN_STATE State;
     DWORD Length;
     char Text[65536];
@@ -47,9 +47,45 @@ typedef enum
     ValueOne
 } VALUE_SOURCE;
 
+typedef struct
+{
+    HANDLE Job;
+    HANDLE Port;
+    PROCESS_INFORMATION Process;
+} CHILD;
+
+typedef struct
+{
+    HANDLE Pipe;
+    OVERLAPPED Overlapped;
+    BOOL Pending;
+    BOOL Ended;
+    OUTPUT_SINK Sink;
+    void *Context;
+    BYTE Buffer[OUTPUT_CHUNK];
+} OUTPUT;
+
+typedef struct
+{
+    char *Text;
+    DWORD Size;
+    DWORD Length;
+    ULONGLONG Dropped;
+} CAPTURE;
+
+typedef enum
+{
+    OutputEnded,
+    OutputDone,
+    OutputStopped,
+    OutputTimedOut,
+    OutputFailed
+} OUTPUT_RESULT;
+
 static SCREEN Screen;
 static CONSOLE_CLOSE ConsoleClose;
 static WCHAR Environment[65536];
+static BOOL JobsEnded;
 
 static BOOL BuildEnvironment(const WCHAR *Directory)
 {
@@ -124,109 +160,262 @@ static DWORD TimeLeft(ULONGLONG Deadline)
     return Now < Deadline ? (DWORD)(Deadline - Now) : 0;
 }
 
-static HANDLE StartInJob(WCHAR *Command, DWORD Flags, BOOL Inherit, const WCHAR *Directory, STARTUPINFOW *Startup,
-                         PROCESS_INFORMATION *Process)
+static void CloseOutput(OUTPUT *Output)
+{
+    DWORD Count;
+
+    if (Output->Pending)
+    {
+        CancelIoEx(Output->Pipe, &Output->Overlapped);
+        GetOverlappedResult(Output->Pipe, &Output->Overlapped, &Count, TRUE);
+        Output->Pending = FALSE;
+    }
+    if (Output->Pipe && Output->Pipe != INVALID_HANDLE_VALUE)
+        CloseHandle(Output->Pipe);
+    if (Output->Overlapped.hEvent)
+        CloseHandle(Output->Overlapped.hEvent);
+    Output->Pipe = NULL;
+    Output->Overlapped.hEvent = NULL;
+}
+
+static BOOL OpenOutput(OUTPUT *Output, HANDLE *Write, BOOL Inherit, OUTPUT_SINK Sink, void *Context)
+{
+    static LONG Counter;
+    SECURITY_ATTRIBUTES Attributes = { sizeof(Attributes), NULL, Inherit };
+    WCHAR Name[64];
+
+    memset(Output, 0, sizeof(*Output));
+    Output->Sink = Sink;
+    Output->Context = Context;
+    *Write = INVALID_HANDLE_VALUE;
+    _snwprintf(Name, ARRAYSIZE(Name) - 1, L"\\\\.\\pipe\\appsmoke-claude-%lu-%ld", GetCurrentProcessId(),
+               InterlockedIncrement(&Counter));
+    Name[ARRAYSIZE(Name) - 1] = 0;
+
+    Output->Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Output->Pipe = CreateNamedPipeW(Name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 0, OUTPUT_CHUNK, 0, NULL);
+    if (Output->Overlapped.hEvent && Output->Pipe != INVALID_HANDLE_VALUE)
+        *Write = CreateFileW(Name, GENERIC_WRITE, 0, &Attributes, OPEN_EXISTING, 0, NULL);
+    if (*Write != INVALID_HANDLE_VALUE &&
+        (ConnectNamedPipe(Output->Pipe, &Output->Overlapped) || GetLastError() == ERROR_PIPE_CONNECTED))
+        return TRUE;
+
+    ok(FALSE, "Creating the output pipe failed with %lu\n", GetLastError());
+    if (*Write != INVALID_HANDLE_VALUE)
+        CloseHandle(*Write);
+    *Write = INVALID_HANDLE_VALUE;
+    CloseOutput(Output);
+    return FALSE;
+}
+
+static OUTPUT_RESULT ReadOutput(OUTPUT *Output, ULONGLONG Deadline, HANDLE Stop, OUTPUT_DONE Done, const void *Context)
+{
+    HANDLE Handles[2];
+    DWORD Count, Wait;
+
+    Handles[0] = Output->Overlapped.hEvent;
+    Handles[1] = Stop;
+    for (;;)
+    {
+        if (Done && Done(Context))
+            return OutputDone;
+        if (Output->Ended)
+            return OutputEnded;
+        if (!Output->Pending)
+        {
+            ResetEvent(Output->Overlapped.hEvent);
+            if (ReadFile(Output->Pipe, Output->Buffer, sizeof(Output->Buffer), &Count, &Output->Overlapped))
+            {
+                Output->Sink(Output->Buffer, Count, Output->Context);
+                continue;
+            }
+            if (GetLastError() == ERROR_BROKEN_PIPE)
+            {
+                Output->Ended = TRUE;
+                continue;
+            }
+            if (GetLastError() != ERROR_IO_PENDING)
+            {
+                ok(FALSE, "Reading the output failed with %lu\n", GetLastError());
+                return OutputFailed;
+            }
+            Output->Pending = TRUE;
+        }
+
+        Wait = WaitForMultipleObjects(Stop ? 2 : 1, Handles, FALSE, TimeLeft(Deadline));
+        if (Wait == WAIT_TIMEOUT)
+            return OutputTimedOut;
+        if (Stop && Wait == WAIT_OBJECT_0 + 1)
+            return OutputStopped;
+        if (Wait != WAIT_OBJECT_0)
+        {
+            ok(FALSE, "Waiting for the output failed with %lu\n", GetLastError());
+            return OutputFailed;
+        }
+
+        Output->Pending = FALSE;
+        if (GetOverlappedResult(Output->Pipe, &Output->Overlapped, &Count, FALSE))
+        {
+            Output->Sink(Output->Buffer, Count, Output->Context);
+        }
+        else if (GetLastError() == ERROR_BROKEN_PIPE)
+        {
+            Output->Ended = TRUE;
+        }
+        else
+        {
+            ok(FALSE, "Reading the output failed with %lu\n", GetLastError());
+            return OutputFailed;
+        }
+    }
+}
+
+static void CaptureOutput(const BYTE *Data, DWORD Count, void *Context)
+{
+    CAPTURE *Capture = Context;
+    DWORD Keep = min(Count, Capture->Size - 1 - Capture->Length);
+
+    memcpy(Capture->Text + Capture->Length, Data, Keep);
+    Capture->Length += Keep;
+    Capture->Text[Capture->Length] = 0;
+    Capture->Dropped += Count - Keep;
+}
+
+static BOOL StartInJob(WCHAR *Command, DWORD Flags, BOOL Inherit, const WCHAR *Directory, STARTUPINFOW *Startup,
+                       CHILD *Child)
 {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits;
-    HANDLE Job;
+    JOBOBJECT_ASSOCIATE_COMPLETION_PORT Association;
 
+    memset(Child, 0, sizeof(*Child));
     memset(&Limits, 0, sizeof(Limits));
     Limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    Job = CreateJobObjectW(NULL, NULL);
-    if (!Job || !SetInformationJobObject(Job, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)))
+    Child->Job = CreateJobObjectW(NULL, NULL);
+    Child->Port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+    Association.CompletionKey = Child->Job;
+    Association.CompletionPort = Child->Port;
+    if (!Child->Job || !Child->Port ||
+        !SetInformationJobObject(Child->Job, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)) ||
+        !SetInformationJobObject(Child->Job, JobObjectAssociateCompletionPortInformation, &Association,
+                                 sizeof(Association)))
     {
         ok(FALSE, "Creating the job failed with %lu\n", GetLastError());
-        if (Job)
-            CloseHandle(Job);
-        return NULL;
+        goto Fail;
     }
     if (!CreateProcessW(NULL, Command, NULL, NULL, Inherit, Flags | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
-                        Environment, Directory, Startup, Process))
+                        Environment, Directory, Startup, &Child->Process))
     {
         ok(FALSE, "%ls: CreateProcessW failed with %lu\n", Command, GetLastError());
-        CloseHandle(Job);
-        return NULL;
+        goto Fail;
     }
-    if (!AssignProcessToJobObject(Job, Process->hProcess) || ResumeThread(Process->hThread) == ~0u)
+    if (!AssignProcessToJobObject(Child->Job, Child->Process.hProcess) ||
+        ResumeThread(Child->Process.hThread) == ~0u)
     {
         ok(FALSE, "%ls: starting in the job failed with %lu\n", Command, GetLastError());
-        TerminateProcess(Process->hProcess, 1);
-        CloseHandle(Process->hThread);
-        CloseHandle(Process->hProcess);
-        CloseHandle(Job);
-        return NULL;
+        TerminateProcess(Child->Process.hProcess, 1);
+        ok(WaitForSingleObject(Child->Process.hProcess, HANG_GUARD_MS) == WAIT_OBJECT_0,
+           "%ls: the process outside its job did not end\n", Command);
+        CloseHandle(Child->Process.hThread);
+        CloseHandle(Child->Process.hProcess);
+        goto Fail;
     }
-    return Job;
+    return TRUE;
+
+Fail:
+    if (Child->Job)
+        CloseHandle(Child->Job);
+    if (Child->Port)
+        CloseHandle(Child->Port);
+    memset(Child, 0, sizeof(*Child));
+    return FALSE;
 }
 
-static void EndJob(HANDLE Job, PROCESS_INFORMATION *Process)
+static void EndJob(CHILD *Child)
 {
-    ok(TerminateJobObject(Job, 1), "TerminateJobObject failed with %lu\n", GetLastError());
-    ok(WaitForSingleObject(Process->hProcess, HANG_GUARD_MS) == WAIT_OBJECT_0, "The process survived its job\n");
-    CloseHandle(Process->hThread);
-    CloseHandle(Process->hProcess);
-    CloseHandle(Job);
+    ULONGLONG Deadline = GetTickCount64() + HANG_GUARD_MS;
+    LPOVERLAPPED Overlapped;
+    ULONG_PTR Key;
+    DWORD Message;
+    BOOL Ended = FALSE;
+
+    ok(TerminateJobObject(Child->Job, 1), "TerminateJobObject failed with %lu\n", GetLastError());
+    while (!Ended && GetQueuedCompletionStatus(Child->Port, &Message, &Key, &Overlapped, TimeLeft(Deadline)))
+        Ended = Key == (ULONG_PTR)Child->Job && Message == JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO;
+    ok(Ended, "The processes of the job did not end\n");
+    if (!Ended)
+        JobsEnded = FALSE;
+
+    CloseHandle(Child->Process.hThread);
+    CloseHandle(Child->Process.hProcess);
+    CloseHandle(Child->Job);
+    CloseHandle(Child->Port);
+    memset(Child, 0, sizeof(*Child));
 }
 
-static BOOL RunClaude(const WCHAR *Claude, const WCHAR *Arguments, const WCHAR *Directory,
-                      char *Output, DWORD Size, DWORD *ExitCode)
+static BOOL RunClaude(const WCHAR *Claude, const WCHAR *Arguments, const WCHAR *Directory, CAPTURE *Capture,
+                      DWORD *ExitCode)
 {
     SECURITY_ATTRIBUTES Inherit = { sizeof(Inherit), NULL, TRUE };
-    WCHAR Command[MAX_PATH + 64], Path[MAX_PATH];
-    PROCESS_INFORMATION Process;
+    WCHAR Command[MAX_PATH + 64];
+    ULONGLONG Deadline;
+    OUTPUT Output;
     STARTUPINFOW Startup;
-    HANDLE File, Null, Job;
-    DWORD Count = 0;
+    CHILD Child;
+    HANDLE Write, Null;
     BOOL Finished = FALSE;
 
-    Output[0] = 0;
+    Capture->Length = 0;
+    Capture->Dropped = 0;
+    Capture->Text[0] = 0;
     *ExitCode = ~0u;
     _snwprintf(Command, ARRAYSIZE(Command) - 1, L"\"%ls\" %ls", Claude, Arguments);
     Command[ARRAYSIZE(Command) - 1] = 0;
-    _snwprintf(Path, ARRAYSIZE(Path) - 1, L"%ls\\output.txt", Directory);
-    Path[ARRAYSIZE(Path) - 1] = 0;
 
-    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &Inherit,
-                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (!OpenOutput(&Output, &Write, TRUE, CaptureOutput, Capture))
+        return FALSE;
     Null = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &Inherit, OPEN_EXISTING, 0, NULL);
-    ok(File != INVALID_HANDLE_VALUE && Null != INVALID_HANDLE_VALUE, "Opening the output failed with %lu\n",
-       GetLastError());
-    if (File != INVALID_HANDLE_VALUE && Null != INVALID_HANDLE_VALUE)
+    ok(Null != INVALID_HANDLE_VALUE, "Opening NUL failed with %lu\n", GetLastError());
+    if (Null != INVALID_HANDLE_VALUE)
     {
         memset(&Startup, 0, sizeof(Startup));
         Startup.cb = sizeof(Startup);
         Startup.dwFlags = STARTF_USESTDHANDLES;
         Startup.hStdInput = Null;
-        Startup.hStdOutput = File;
-        Startup.hStdError = File;
-        Job = StartInJob(Command, 0, TRUE, Directory, &Startup, &Process);
-        if (Job)
+        Startup.hStdOutput = Write;
+        Startup.hStdError = Write;
+        if (StartInJob(Command, 0, TRUE, Directory, &Startup, &Child))
         {
-            if (WaitForSingleObject(Process.hProcess, HANG_GUARD_MS) == WAIT_OBJECT_0)
-                Finished = GetExitCodeProcess(Process.hProcess, ExitCode);
-            EndJob(Job, &Process);
-            SetFilePointer(File, 0, NULL, FILE_BEGIN);
-            if (!ReadFile(File, Output, Size - 1, &Count, NULL))
-                Count = 0;
-            Output[Count] = 0;
+            CloseHandle(Write);
+            Write = INVALID_HANDLE_VALUE;
+            Deadline = GetTickCount64() + HANG_GUARD_MS;
+            ReadOutput(&Output, Deadline, Child.Process.hProcess, NULL, NULL);
+            if (WaitForSingleObject(Child.Process.hProcess, TimeLeft(Deadline)) == WAIT_OBJECT_0)
+                Finished = GetExitCodeProcess(Child.Process.hProcess, ExitCode);
+            EndJob(&Child);
+            ok(ReadOutput(&Output, GetTickCount64() + HANG_GUARD_MS, NULL, NULL, NULL) == OutputEnded,
+               "%ls: the output did not end after the job\n", Arguments);
         }
-    }
-    if (File != INVALID_HANDLE_VALUE)
-        CloseHandle(File);
-    if (Null != INVALID_HANDLE_VALUE)
         CloseHandle(Null);
+    }
+    if (Write != INVALID_HANDLE_VALUE)
+        CloseHandle(Write);
+    CloseOutput(&Output);
+    if (Capture->Dropped)
+        trace("%ls: %I64u bytes of output were not kept\n", Arguments, Capture->Dropped);
     return Finished;
 }
 
 static void CheckRun(const WCHAR *Claude, const WCHAR *Arguments, const WCHAR *Directory, DWORD ExpectedCode,
                      const char *ExpectedText)
 {
-    static char Output[32768];
+    static char Text[32768];
+    CAPTURE Capture = { Text, sizeof(Text), 0, 0 };
     DWORD ExitCode;
 
-    ok(RunClaude(Claude, Arguments, Directory, Output, sizeof(Output), &ExitCode), "%ls did not finish\n", Arguments);
+    ok(RunClaude(Claude, Arguments, Directory, &Capture, &ExitCode), "%ls did not finish\n", Arguments);
     ok(ExitCode == ExpectedCode, "%ls: exit code %#lx, expected %#lx\n", Arguments, ExitCode, ExpectedCode);
-    ok(strstr(Output, ExpectedText) != NULL, "%ls: no '%s' in '%.300s'\n", Arguments, ExpectedText, Output);
+    ok(strstr(Text, ExpectedText) != NULL, "%ls: no '%s' in '%.300s'\n", Arguments, ExpectedText, Text);
 }
 
 static void AddScreenByte(BYTE Byte)
@@ -266,21 +455,18 @@ static void AddScreenByte(BYTE Byte)
     }
 }
 
-static DWORD WINAPI ReadScreen(void *Context)
+static void AddScreenBytes(const BYTE *Data, DWORD Count, void *Context)
 {
-    BYTE Buffer[4096];
-    DWORD Count, Index;
+    DWORD Index;
 
-    while (ReadFile(Screen.Pipe, Buffer, sizeof(Buffer), &Count, NULL))
-    {
-        EnterCriticalSection(&Screen.Lock);
-        for (Index = 0; Index < Count; Index++)
-            AddScreenByte(Buffer[Index]);
-        Screen.Text[Screen.Length] = 0;
-        LeaveCriticalSection(&Screen.Lock);
-        SetEvent(Screen.Changed);
-    }
-    return 0;
+    for (Index = 0; Index < Count; Index++)
+        AddScreenByte(Data[Index]);
+    Screen.Text[Screen.Length] = 0;
+}
+
+static BOOL ScreenHas(const void *Text)
+{
+    return strstr(Screen.Text, Text) != NULL;
 }
 
 static DWORD WINAPI CloseConsole(void *Context)
@@ -291,42 +477,28 @@ static DWORD WINAPI CloseConsole(void *Context)
     return 0;
 }
 
-static BOOL WaitForScreen(HANDLE Process, const char *Text)
+static BOOL WaitForScreen(OUTPUT *Output, HANDLE Process, const char *Text)
 {
-    HANDLE Handles[2] = { Screen.Changed, Process };
-    ULONGLONG Deadline = GetTickCount64() + HANG_GUARD_MS;
-    DWORD Wait;
-    BOOL Found;
-
-    do
-    {
-        Wait = WaitForMultipleObjects(ARRAYSIZE(Handles), Handles, FALSE, TimeLeft(Deadline));
-        EnterCriticalSection(&Screen.Lock);
-        Found = strstr(Screen.Text, Text) != NULL;
-        LeaveCriticalSection(&Screen.Lock);
-    } while (!Found && Wait == WAIT_OBJECT_0 && TimeLeft(Deadline));
-
-    return Found;
+    ReadOutput(Output, GetTickCount64() + HANG_GUARD_MS, Process, ScreenHas, Text);
+    return ScreenHas(Text);
 }
 
 static void CheckScreen(BOOL Found, const char *Text)
 {
-    EnterCriticalSection(&Screen.Lock);
     ok(Found, "No '%s' on the screen, last text '%s'\n", Text,
        Screen.Text + (Screen.Length > 300 ? Screen.Length - 300 : 0));
-    LeaveCriticalSection(&Screen.Lock);
 }
 
-static BOOL RunInteractive(const WCHAR *Claude, const WCHAR *Directory, HANDLE Input, HANDLE Reader)
+static void RunInteractive(const WCHAR *Claude, const WCHAR *Directory, HANDLE *Input, OUTPUT *Output)
 {
-    PROCESS_INFORMATION Process;
     STARTUPINFOEXW Startup;
     WCHAR Command[MAX_PATH + 3];
-    HANDLE Job = NULL, Closer;
     ULONGLONG Deadline;
+    CHILD Child;
+    HANDLE Closer;
     SIZE_T Size = 0;
     DWORD Written;
-    BOOL Closed = FALSE, Welcome = FALSE, Offline, Drained;
+    BOOL Started = FALSE, Welcome = FALSE, Closed = FALSE, Drained;
 
     memset(&Startup, 0, sizeof(Startup));
     Startup.StartupInfo.cb = sizeof(Startup);
@@ -340,7 +512,7 @@ static BOOL RunInteractive(const WCHAR *Claude, const WCHAR *Directory, HANDLE I
     {
         if (UpdateProcThreadAttribute(Startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
                                       ConsoleClose.Console, sizeof(ConsoleClose.Console), NULL, NULL))
-            Job = StartInJob(Command, EXTENDED_STARTUPINFO_PRESENT, FALSE, Directory, &Startup.StartupInfo, &Process);
+            Started = StartInJob(Command, EXTENDED_STARTUPINFO_PRESENT, FALSE, Directory, &Startup.StartupInfo, &Child);
         else
             ok(FALSE, "UpdateProcThreadAttribute failed with %lu\n", GetLastError());
         DeleteProcThreadAttributeList(Startup.lpAttributeList);
@@ -352,57 +524,57 @@ static BOOL RunInteractive(const WCHAR *Claude, const WCHAR *Directory, HANDLE I
     if (Startup.lpAttributeList)
         HeapFree(GetProcessHeap(), 0, Startup.lpAttributeList);
 
-    if (Job)
-        Welcome = WaitForScreen(Process.hProcess, "Choosethetextstyle");
+    if (Started)
+        Welcome = WaitForScreen(Output, Child.Process.hProcess, "Choosethetextstyle");
     if (Welcome)
     {
-        ok(WriteFile(Input, "\r", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
-        CheckScreen(WaitForScreen(Process.hProcess, "Selectloginmethod"), "Selectloginmethod");
+        ok(WriteFile(*Input, "\r", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
+        CheckScreen(WaitForScreen(Output, Child.Process.hProcess, "Selectloginmethod"), "Selectloginmethod");
     }
 
     Deadline = GetTickCount64() + HANG_GUARD_MS;
     Closer = CreateThread(NULL, 0, CloseConsole, &ConsoleClose, 0, NULL);
     ok(Closer != NULL, "Creating the closing thread failed with %lu\n", GetLastError());
-    if (Job)
+    Drained = Closer && ReadOutput(Output, Deadline, NULL, NULL, NULL) == OutputEnded;
+    ok(Drained, "The pseudo console output did not end\n");
+    if (Started)
     {
-        ok(Closer && WaitForSingleObject(Process.hProcess, TimeLeft(Deadline)) == WAIT_OBJECT_0,
+        ok(Closer && WaitForSingleObject(Child.Process.hProcess, TimeLeft(Deadline)) == WAIT_OBJECT_0,
            "Closing the pseudo console did not end the process\n");
-        EndJob(Job, &Process);
+        EndJob(&Child);
     }
     if (Closer)
     {
         Closed = WaitForSingleObject(Closer, TimeLeft(Deadline)) == WAIT_OBJECT_0;
+        if (!Closed)
+        {
+            CloseOutput(Output);
+            CloseHandle(*Input);
+            *Input = NULL;
+            Closed = WaitForSingleObject(Closer, HANG_GUARD_MS) == WAIT_OBJECT_0;
+        }
         ok(Closed, "ClosePseudoConsole did not return\n");
         CloseHandle(Closer);
     }
 
-    Drained = WaitForSingleObject(Reader, TimeLeft(Deadline)) == WAIT_OBJECT_0;
-    ok(Drained, "The pseudo console output did not end\n");
-    if (!Drained)
+    if (Started && !Welcome)
     {
-        CancelSynchronousIo(Reader);
-        Drained = WaitForSingleObject(Reader, HANG_GUARD_MS) == WAIT_OBJECT_0;
-    }
-    if (Job && !Welcome)
-    {
-        EnterCriticalSection(&Screen.Lock);
-        Offline = strstr(Screen.Text, "UnabletoconnecttoAnthropicservices") != NULL;
-        LeaveCriticalSection(&Screen.Lock);
+        BOOL Offline = ScreenHas("UnabletoconnecttoAnthropicservices");
+
         CheckScreen(Offline, "Choosethetextstyle");
         if (Offline)
             skip("Claude Code has no connection, so it does not show its login menu\n");
     }
-    return Closed && Drained;
 }
 
 static void CheckInteractive(const WCHAR *Claude, const WCHAR *Directory)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
-    HANDLE InputRead = NULL, InputWrite = NULL, OutputWrite = NULL, Reader = NULL;
+    HANDLE InputRead = NULL, InputWrite = NULL, OutputWrite;
     PCREATE_PSEUDO_CONSOLE Create;
     COORD Size = { 120, 40 };
     HRESULT Result = E_FAIL;
-    BOOL Ended = TRUE;
+    OUTPUT Output;
 
     Create = (PCREATE_PSEUDO_CONSOLE)(PVOID)GetProcAddress(Kernel32, "CreatePseudoConsole");
     ConsoleClose.Close = (PCLOSE_PSEUDO_CONSOLE)(PVOID)GetProcAddress(Kernel32, "ClosePseudoConsole");
@@ -410,37 +582,26 @@ static void CheckInteractive(const WCHAR *Claude, const WCHAR *Directory)
     if (!Create || !ConsoleClose.Close)
         return;
 
-    InitializeCriticalSection(&Screen.Lock);
-    Screen.Changed = CreateEventW(NULL, FALSE, FALSE, NULL);
-    ok(Screen.Changed != NULL, "CreateEventW failed with %lu\n", GetLastError());
-    if (Screen.Changed && CreatePipe(&InputRead, &InputWrite, NULL, 0) &&
-        CreatePipe(&Screen.Pipe, &OutputWrite, NULL, 0))
-        Reader = CreateThread(NULL, 0, ReadScreen, NULL, 0, NULL);
-    ok(Reader != NULL, "Creating the pipes and their reader failed with %lu\n", GetLastError());
-    if (Reader)
+    memset(&Screen, 0, sizeof(Screen));
+    if (!OpenOutput(&Output, &OutputWrite, FALSE, AddScreenBytes, NULL))
+        return;
+    if (CreatePipe(&InputRead, &InputWrite, NULL, 0))
     {
         Result = Create(Size, InputRead, OutputWrite, 0, &ConsoleClose.Console);
         ok(Result == S_OK, "CreatePseudoConsole returned %#lx\n", Result);
-    }
-    if (InputRead)
         CloseHandle(InputRead);
-    if (OutputWrite)
-        CloseHandle(OutputWrite);
+    }
+    else
+    {
+        ok(FALSE, "CreatePipe failed with %lu\n", GetLastError());
+    }
+    CloseHandle(OutputWrite);
+
     if (Result == S_OK)
-        Ended = RunInteractive(Claude, Directory, InputWrite, Reader);
-    else if (Reader)
-        Ended = WaitForSingleObject(Reader, HANG_GUARD_MS) == WAIT_OBJECT_0;
-    if (Reader)
-        CloseHandle(Reader);
-    if (!Ended)
-        return;
+        RunInteractive(Claude, Directory, &InputWrite, &Output);
     if (InputWrite)
         CloseHandle(InputWrite);
-    if (Screen.Pipe)
-        CloseHandle(Screen.Pipe);
-    if (Screen.Changed)
-        CloseHandle(Screen.Changed);
-    DeleteCriticalSection(&Screen.Lock);
+    CloseOutput(&Output);
 }
 
 START_TEST(claude_code)
@@ -475,6 +636,7 @@ START_TEST(claude_code)
         return;
     }
 
+    JobsEnded = TRUE;
     if (BuildEnvironment(Directory))
     {
         CheckRun(Claude, L"--version", Directory, 0, "(Claude Code)");
@@ -486,6 +648,12 @@ START_TEST(claude_code)
     else
     {
         ok(FALSE, "Building the environment failed with %lu\n", GetLastError());
+    }
+
+    if (!JobsEnded)
+    {
+        ok(FALSE, "%ls was kept because the processes of a job did not end\n", Directory);
+        return;
     }
 
     memset(&Delete, 0, sizeof(Delete));
