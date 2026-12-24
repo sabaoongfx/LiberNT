@@ -1184,6 +1184,8 @@ NativeScroll(JSContext *Context, JSValueConst, int Count, JSValueConst *Argument
         Request.Set = true;
         Request.X = X == X ? (int)std::max(std::min(X, 1e9), -1e9) : 0;
         Request.Y = Y == Y ? (int)std::max(std::min(Y, 1e9), -1e9) : 0;
+        if (Count >= 3)
+            Request.Box = ToString(Context, Arguments[2]);
     }
     if (!Self->Stopping)
     {
@@ -1388,6 +1390,10 @@ NativeBox(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
             JS_SetPropertyUint32(Context, Lines, Next++, JS_NewFloat64(Context, Part));
     }
     JS_SetPropertyUint32(Context, Result, 12, Lines);
+    Next = 13;
+    for (double Part : { Box.Area.ClientWidth, Box.Area.ClientHeight, Box.Area.ScrollWidth, Box.Area.ScrollHeight,
+                         Box.Area.Left, Box.Area.Top, Box.Area.ClientLeft, Box.Area.ClientTop })
+        JS_SetPropertyUint32(Context, Result, Next++, JS_NewFloat64(Context, Part));
     return Result;
 }
 
@@ -1865,7 +1871,7 @@ Script::Install()
         { "legacyScript", NativeLegacyScript, 1 },
         { "jscriptFunctions", NativeJScriptFunctions, 1 },
         { "typeofUnknown", NativeTypeofUnknown, 1 },
-        { "scroll", NativeScroll, 2 },
+        { "scroll", NativeScroll, 3 },
         { "measure", NativeMeasure, 0 },
         { "imageSize", NativeImageSize, 1 },
         { "loadImage", NativeLoadImage, 2 },
