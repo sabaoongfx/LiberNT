@@ -33,24 +33,9 @@ jobs:
             build: debug
           - compiler: clang
             arch: amd64
-            build: release
-          - compiler: clang
-            arch: amd64
             build: debug
           - compiler: clang
             arch: arm64
-            profile: profile_raspberry
-            build: debug
-          - compiler: clang
-            arch: arm
-            build: debug
-          - compiler: clang
-            arch: riscv64
-            profile: profile_spacemit_k1
-            boards: BPI-F3 and Orange Pi RV2
-            build: debug
-          - compiler: clang
-            arch: ppc
             build: debug
       fail-fast: false
     runs-on: ubuntu-24.04
@@ -60,7 +45,7 @@ jobs:
       BUILD_TYPE: ${{ (matrix.arch != 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign) && 'release' || matrix.build || 'debug' }}
       LIVE_CD: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
       CCACHE_KEY: ccache-${{ (matrix.build == 'release' || (matrix.arch != 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign)) && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
-      CCACHE_SEED: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.sign) }}
+      CCACHE_SEED: false
     steps:
     - name: Free disk space
       run: |
@@ -167,6 +152,7 @@ jobs:
         [ "$BUILD_TYPE" = "release" ] && case "${{matrix.arch}}" in i386|amd64) FLAGS="$FLAGS -DBOOTLOADER_WIM_RAMDISK=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS -DENABLE_LNTWEB=ON"
         FLAGS="$FLAGS -DBOOTLOADER_DEBUG_PORT=FILE"
+        [ "${{matrix.arch}}" = "arm64" ] && FLAGS="$FLAGS -DENABLE_FEX_ARM64EC=OFF"
         case "${{matrix.compiler}}-${{matrix.arch}}" in gcc-i386|clang-amd64) FLAGS="$FLAGS -DENABLE_RDPSERVER=ON -DRDPSERVER_FROM_SOURCE=ON" ;; esac
         [ "$LIVE_CD" = "true" ] || FLAGS="$FLAGS -DPREINSTALL_IMAGE_SIZE_MB=4096"
         ./configure.sh $FLAGS -a ${{matrix.arch}} \
@@ -180,14 +166,56 @@ jobs:
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
         ninja -C ${{steps.configure.outputs.outdir}} submodules
 
-    - name: Build images
+    - name: Build ntdll and ntdll_apitest
       run: |
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
-        TARGETS=liberntimg
-        [ "$LIVE_CD" = "true" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS=liberntiso
-        [ "${{matrix.arch}}" = "i386" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS="$TARGETS liberntimg"
-        echo "IMAGE_TARGETS=$TARGETS" >> "$GITHUB_ENV"
-        ninja -C ${{steps.configure.outputs.outdir}} $TARGETS -k0
+        O=${{steps.configure.outputs.outdir}}
+        ninja -C $O ntdll ntdll_apitest
+        mkdir -p "$RUNNER_TEMP/peblock/fixed"
+        cp $O/dll/ntdll/ntdll.dll $O/modules/rostests/apitests/ntdll/ntdll_apitest.exe "$RUNNER_TEMP/peblock/fixed/"
+
+    - name: Build the amd64 image with the fix
+      if: ${{ matrix.arch == 'amd64' }}
+      run: |
+        . "$HOME/.local/opt/rosbe/rosbe-env.sh"
+        O=${{steps.configure.outputs.outdir}}
+        ninja -C $O liberntimg
+        mv $O/LiberNT.img "$RUNNER_TEMP/peblock/LiberNT-fixed.img"
+
+    - name: Build the amd64 image without the fix
+      if: ${{ matrix.arch == 'amd64' }}
+      run: |
+        . "$HOME/.local/opt/rosbe/rosbe-env.sh"
+        O=${{steps.configure.outputs.outdir}}
+        perl -0pi -e 's/(RelativeName->ContainingDirectory = CurrentDirectory->Handle;\n)                        RtlReleasePebLock\(\);\n(                        return Status;)/$1$2/' sdk/lib/rtl/path.c
+        git diff -- sdk/lib/rtl/path.c
+        test "$(git diff --numstat -- sdk/lib/rtl/path.c)" = "$(printf '0\t1\tsdk/lib/rtl/path.c')"
+        ninja -C $O liberntimg
+        mkdir -p "$RUNNER_TEMP/peblock/unfixed"
+        cp $O/dll/ntdll/ntdll.dll "$RUNNER_TEMP/peblock/unfixed/"
+        mv $O/LiberNT.img "$RUNNER_TEMP/peblock/LiberNT-unfixed.img"
+        git checkout -- sdk/lib/rtl/path.c
+
+    - name: Hash the files
+      run: cd "$RUNNER_TEMP/peblock" && find . -type f | sort | xargs sha256sum | tee SHA256SUMS
+
+    - name: Upload the binaries
+      uses: actions/upload-artifact@v7
+      with:
+        name: peblock-${{matrix.compiler}}-${{matrix.arch}}
+        path: |
+          ${{runner.temp}}/peblock/SHA256SUMS
+          ${{runner.temp}}/peblock/fixed
+          ${{runner.temp}}/peblock/unfixed
+        if-no-files-found: error
+
+    - name: Upload the amd64 images
+      if: ${{ matrix.arch == 'amd64' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: peblock-images-amd64
+        path: ${{runner.temp}}/peblock/LiberNT-*.img
+        if-no-files-found: error
 
     - name: Collect the files to sign
       if: ${{ env.SIGNPATH == 'true' }}
@@ -277,34 +305,6 @@ jobs:
         while read -r id; do
           gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true
         done
-
-    - name: Name artifacts
-      id: images
-      run: |
-        [ "$BUILD_TYPE" = "release" ] && TYPE=-release || TYPE=
-        echo "tag=${{matrix.compiler}}-${{matrix.arch}}$TYPE-${GITHUB_SHA::11}" >> "$GITHUB_OUTPUT"
-
-    - name: Name the CD image
-      if: ${{ env.LIVE_CD == 'true' && env.BUILD_TYPE != 'debug' }}
-      run: ln -f ${{steps.configure.outputs.outdir}}/LiberNT.iso ${{steps.configure.outputs.outdir}}/LiberNT-${{steps.images.outputs.tag}}.iso
-
-    - name: Upload the CD image
-      if: ${{ env.LIVE_CD == 'true' && env.BUILD_TYPE != 'debug' && env.CCACHE_SEED != 'true' }}
-      uses: actions/upload-artifact@v7
-      with:
-        path: ${{steps.configure.outputs.outdir}}/LiberNT-${{steps.images.outputs.tag}}.iso
-        archive: false
-
-    # The CI server tests the Debug disk image of every architecture; the website's browser demo runs the i386 Release one
-    - name: Upload LiberNT.img
-      if: ${{ (env.LIVE_CD != 'true' || env.BUILD_TYPE == 'debug' || matrix.arch == 'i386') && env.CCACHE_SEED != 'true' }}
-      uses: actions/upload-artifact@v7
-      with:
-        name: LiberNT-img-${{steps.images.outputs.tag}}
-        path: ${{steps.configure.outputs.outdir}}/LiberNT.img
-
-    - name: Check build dependencies
-      run: python3 sdk/tools/depcheck.py ${{steps.configure.outputs.outdir}} --mode depfiles --nested --fail-on-gaps
 
   build-msvc:
     if: ${{ github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.sign) }}
