@@ -462,6 +462,58 @@ UpdateCaret(Control &Field)
         Field.CaretHidden = !ShowCaret(Field.Window);
 }
 
+static std::string WindowText(HWND Window);
+
+static void
+UpdateBar(const Control &Field)
+{
+    litehtml::overflow Overflow = Field.css().get_overflow_y();
+    LONG_PTR Style = GetWindowLongPtrW(Field.Window, GWL_STYLE);
+    bool Bar = Overflow == litehtml::overflow_scroll;
+
+    if (!Bar && Overflow != litehtml::overflow_hidden)
+    {
+        HDC Dc = GetDC(Field.Window);
+        HGDIOBJ Old = SelectObject(Dc, (HGDIOBJ)Field.css().get_font());
+        std::wstring Text = Utf8ToWide(WindowText(Field.Window)) + L' ';
+        RECT Client, Area;
+
+        GetClientRect(Field.Window, &Client);
+        SendMessageW(Field.Window, EM_GETRECT, 0, (LPARAM)&Area);
+        Area.right += (Style & WS_VSCROLL) ? GetSystemMetrics(SM_CXVSCROLL) : 0;
+        DrawTextW(Dc, Text.c_str(), -1, &Area,
+                  DT_CALCRECT | DT_NOPREFIX | DT_EXPANDTABS | DT_EDITCONTROL | ((Style & ES_AUTOHSCROLL) ? 0 : DT_WORDBREAK));
+        Bar = Area.bottom > Client.bottom;
+        SelectObject(Dc, Old);
+        ReleaseDC(Field.Window, Dc);
+    }
+    if (Bar != ((Style & WS_VSCROLL) != 0))
+        ShowScrollBar(Field.Window, SB_VERT, Bar);
+}
+
+/* EM_SETCUEBANNER only works on edit controls with one line */
+static void
+DrawHint(Control &Field, HDC Target)
+{
+    std::wstring Hint = Utf8ToWide(Field.get_attr("placeholder", ""));
+    bool Caret = !Target && HideCaret(Field.Window);
+    HDC Dc = Target ? Target : GetDC(Field.Window);
+    HGDIOBJ Old = SelectObject(Dc, (HGDIOBJ)Field.css().get_font());
+    int Mode = SetBkMode(Dc, TRANSPARENT);
+    COLORREF Color = SetTextColor(Dc, GetSysColor(COLOR_GRAYTEXT));
+    RECT Area;
+
+    SendMessageW(Field.Window, EM_GETRECT, 0, (LPARAM)&Area);
+    DrawTextW(Dc, Hint.c_str(), -1, &Area, DT_NOPREFIX | DT_EXPANDTABS | DT_EDITCONTROL | DT_WORDBREAK);
+    SetTextColor(Dc, Color);
+    SetBkMode(Dc, Mode);
+    SelectObject(Dc, Old);
+    if (!Target)
+        ReleaseDC(Field.Window, Dc);
+    if (Caret)
+        ShowCaret(Field.Window);
+}
+
 static LRESULT CALLBACK
 FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD_PTR Data)
 {
@@ -492,6 +544,16 @@ FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD
         }
         if (Message == WM_KILLFOCUS)
             Self->Controls[Index]->CaretHidden = false;
+        if ((Message == WM_PAINT || Message == WM_PRINTCLIENT) && (GetWindowLongW(Hwnd, GWL_STYLE) & ES_MULTILINE) &&
+            GetWindowTextLengthW(Hwnd) == 0)
+        {
+            std::shared_ptr<Control> Field = Self->Controls[Index];
+            LRESULT Result = DefSubclassProc(Hwnd, Message, WParam, LParam);
+
+            if (Field->Window == Hwnd)
+                DrawHint(*Field, (HDC)WParam);
+            return Result;
+        }
     }
     if (Message == WM_KEYDOWN && WParam == VK_RETURN && !(GetWindowLongW(Hwnd, GWL_STYLE) & ES_MULTILINE))
     {
@@ -528,7 +590,12 @@ CreateField(View *Self, size_t Index)
         Field->get_text(Value);
         Text = Utf8ToWide(Value);
         Class = WC_EDITW;
-        Style |= ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
+        Style |= ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN;
+        if (Field->css().get_white_space() == litehtml::white_space_nowrap || Field->css().get_white_space() == litehtml::white_space_pre ||
+            _stricmp(Field->get_attr("wrap", ""), "off") == 0)
+        {
+            Style |= ES_AUTOHSCROLL;
+        }
     }
     else
     {
@@ -625,6 +692,11 @@ PlaceFields(View *Self)
     }
     if (Positions)
         EndDeferWindowPos(Positions);
+    for (const auto &Field : Self->Controls)
+    {
+        if (Field->Window && Field->Type() == "textarea")
+            UpdateBar(*Field);
+    }
 }
 
 static void
@@ -2032,6 +2104,12 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             std::string Kind = Self->Controls[Index]->Type();
             const char *Id = Self->Controls[Index]->get_attr("data-lntid");
             HWND Field = Self->Controls[Index]->Window;
+            if (Kind == "textarea" && Field && (HWND)LParam == Field && HIWORD(WParam) == EN_CHANGE)
+            {
+                UpdateBar(*Self->Controls[Index]);
+                if (Self->Controls[Index]->get_attr("placeholder"))
+                    InvalidateRect(Field, nullptr, TRUE);
+            }
             if (Self->Scripted && Field && (HWND)LParam == Field)
             {
                 bool Toggle = Kind == "checkbox" || Kind == "radio";
