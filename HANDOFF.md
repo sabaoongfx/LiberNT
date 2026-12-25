@@ -1,6 +1,6 @@
 # Handoff, 2026-12-17
 
-This branch holds notes only. Do not merge it.
+This branch holds notes only. Do not merge it. The browser work is in [BROWSER.md](BROWSER.md).
 
 ## Next
 
