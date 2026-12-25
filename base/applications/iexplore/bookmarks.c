@@ -252,7 +252,6 @@ BookmarksRefresh(void)
     Changed();
 }
 
-/* The next free name in the folder: page.url, page (1).url, ... */
 static BOOL
 FreePath(const char *File, unsigned Number, PWSTR Path)
 {
