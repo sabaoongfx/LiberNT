@@ -2215,6 +2215,7 @@ Script::WaitHost(volatile LONG &Finished)
 {
     ScriptLimit Started = Task;
     ULONGLONG Entered = Clock(), Scripts = 0;
+    bool Woken = false;
 
     while (!Finished && !Stopping)
     {
@@ -2253,17 +2254,17 @@ Script::WaitHost(volatile LONG &Finished)
         Task = Started;
         if (!Nested.empty())
             continue;
-        MsgWaitForMultipleObjectsEx(1, &Wake, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (MsgWaitForMultipleObjectsEx(1, &Wake, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0)
+            Woken = true;
     }
     /* the time of the host alone is not the script's; the time of the scripts that ran inside the call is */
     ULONGLONG Waited = Clock() - Entered;
 
     if (Waited > Scripts)
         Task.Exclude(Waited - Scripts);
-    AcquireSRWLockShared(&Lock);
-    if (!Tasks.empty())
+    /* The event may stand for a finished request, a picture or an event of the page, which the loop of the thread takes */
+    if (Woken)
         SetEvent(Wake);
-    ReleaseSRWLockShared(&Lock);
 }
 
 void
