@@ -46,6 +46,7 @@ list(APPEND SOURCE
     ViewFonts.c
     ViewObservers.c
     ViewParallel.c
+    ViewRepaint.c
     ViewReply.c
     ViewScripts.c
     ViewStream.c
