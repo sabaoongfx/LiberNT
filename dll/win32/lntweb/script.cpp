@@ -8,6 +8,7 @@
 #include "lntwebp.h"
 #include "messagegate.h"
 #include "pagetimers.h"
+#include "measuredpage.h"
 #include "renderpace.h"
 #include "resource.h"
 #include "scriptscope.h"
@@ -166,6 +167,7 @@ public:
     bool NewPictures = false;
     unsigned FontChanges = 0;
     size_t MeasuredFonts = 0;
+    MeasuredPage<LoadResult> Measured;
     std::shared_ptr<LayoutSnapshot> Snapshot;
     DocumentInfo Info;
 
@@ -1594,6 +1596,7 @@ Script::Measure()
     std::unique_ptr<LoadResult> Result(BuildDocument(Cache, Text, Url, Width, Height, Dpi));
     if (Result)
         MeasureDocument(*Result, Width, Height, *Snapshot);
+    Measured.Keep(std::move(Result), Fonts);
     Restart(this);
 }
 
@@ -2633,8 +2636,10 @@ Script::FinishRequests()
 void
 Script::Post(const std::string &Text, bool Scripted, bool Rerender, LONG Stamp)
 {
-    LoadResult *Result = BuildDocument(Cache, Text, Url, Width, Height, Dpi);
+    LoadResult *Result = Measured.Take(Text, Cache->FontsLoaded()).release();
 
+    if (!Result)
+        Result = BuildDocument(Cache, Text, Url, Width, Height, Dpi);
     if (!Result)
         return;
     Result->Sequence = Sequence;
@@ -2666,6 +2671,8 @@ Script::Render(bool First)
     JS_FreeValue(Context, Changed);
     bool Again = NewPictures;
 
+    if (Again)
+        Measured.Drop();
     NewPictures = false;
     if (!First && !Needed && !Again)
     {
