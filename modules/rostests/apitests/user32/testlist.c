@@ -21,6 +21,7 @@ extern void func_RegisterTouchWindow(void);
 extern void func_AltTabHook(void);
 extern void func_AnimatedCursor(void);
 extern void func_AttachThreadInput(void);
+extern void func_BroadcastPointer(void);
 extern void func_AttachedQueueMouseMove(void);
 extern void func_BoolReturnValues(void);
 extern void func_CalculatePopupWindowPosition(void);
@@ -151,6 +152,7 @@ extern void func_KbdLayout(void);
 extern void func_LargeMessageBuffers(void);
 extern void func_keybd_event(void);
 extern void func_ListBoxSort(void);
+extern void func_ListLongText(void);
 extern void func_ListTextReply(void);
 extern void func_LntMenuMetrics(void);
 extern void func_LntScrollMetrics(void);
@@ -312,6 +314,7 @@ const struct test winetest_testlist[] =
     { "AltTabHook", func_AltTabHook },
     { "AnimatedCursor", func_AnimatedCursor },
     { "AttachThreadInput", func_AttachThreadInput },
+    { "BroadcastPointer", func_BroadcastPointer },
     { "AttachedQueueMouseMove", func_AttachedQueueMouseMove },
     { "BoolReturnValues", func_BoolReturnValues },
     { "CalculatePopupWindowPosition", func_CalculatePopupWindowPosition },
@@ -441,6 +444,7 @@ const struct test winetest_testlist[] =
     { "LargeMessageBuffers", func_LargeMessageBuffers },
     { "keybd_event", func_keybd_event },
     { "ListBoxSort", func_ListBoxSort },
+    { "ListLongText", func_ListLongText },
     { "ListTextReply", func_ListTextReply },
     { "LntMenuMetrics", func_LntMenuMetrics },
     { "LntScrollMetrics", func_LntScrollMetrics },
