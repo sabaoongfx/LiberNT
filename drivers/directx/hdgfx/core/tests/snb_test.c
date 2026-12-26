@@ -14,6 +14,7 @@
 
 #define MAX_REGISTERS 1024
 #define SNB_DEVICE_HD3000 0x0122
+#define SNB_DEVICE_HD3000_MOBILE 0x0126
 #define TEST_STATUS_ADDRESS 0x00100000u
 #define TEST_RING_DWORDS 1024
 
@@ -228,6 +229,11 @@ FakeWrite(
     }
     if (Offset == HDGFX_REG(FORCEWAKE_MT, 0))
         Fake->ForceWakeMtWrites++;
+    if (Offset == HDGFX_REG(PCH_PP_CONTROL, 0))
+    {
+        *FakeSlot(Fake, HDGFX_REG(PCH_PP_STATUS, 0)) =
+            HDGFX_SET(PP_STATUS_ON, HDGFX_GET(Value, PP_CONTROL_TARGET_ON));
+    }
     for (Pipe = 0; Pipe < 3; Pipe++)
     {
         if (Offset == HDGFX_REG(DP_AUX_CTL, Pipe) && HDGFX_GET(Value, DP_AUX_BUSY))
@@ -301,6 +307,7 @@ TestGeneration(void)
         fprintf(stderr, "HD Graphics 3000 is not listed\n");
         exit(1);
     }
+    CHECK_EQ(HdgfxFindGeneration(0x8086, SNB_DEVICE_HD3000_MOBILE) == Snb, 1);
     CHECK_EQ(Snb->Gen, 6);
     CHECK_EQ(Snb->CursorStride, 0x40);
     CHECK_EQ(Snb->PanelDdcPins, 3);
@@ -514,6 +521,61 @@ TestVga(void)
 
     free(Target);
     free(Current);
+}
+
+static void
+TestLvds(void)
+{
+    static const HDGFX_DTD Panel =
+    {
+        72330,
+        { 1366, 1366, 1526, 1414, 1446, 1526, 768, 768, 790, 770, 775, 790 },
+        false,
+        false,
+        0,
+        0
+    };
+    HDGFX_MMIO Mmio;
+    FAKE_SNB *Fake = FakeCreate(&Mmio);
+    HDGFX_DISPLAY_STATE *Current = malloc(sizeof(*Current));
+    HDGFX_DISPLAY_STATE *Target = malloc(sizeof(*Target));
+    HDGFX_LVDS_MODE Mode;
+    const char *Mismatch;
+
+    if (!Current || !Target)
+        exit(2);
+
+    *FakeSlot(Fake, HDGFX_REG(PCH_LVDS, 0)) = HDGFX_SET(LVDS_DETECTED, 1);
+    *FakeSlot(Fake, HDGFX_REG(PCH_DREF_CONTROL, 0)) = HDGFX_SET(DREF_SSC_SOURCE, 2) | HDGFX_SET(DREF_NONSPREAD_SOURCE, 2);
+    memset(&Mode, 0, sizeof(Mode));
+    Mode.Panel = &Panel;
+    Mode.SourceWidth = 1366;
+    Mode.SourceHeight = 768;
+    Mode.Stride = 5504;
+    Mode.Surface = 0x00400000;
+    Mode.Scaling = HdgfxScalingAspect;
+    Mode.Ssc = true;
+
+    HdgfxSnbReadDisplayState(&Mmio, Current);
+    CHECK_EQ(HdgfxIlkComputeLvds(Current, &Mode, Target), HdgfxModesetSuccess);
+    CHECK_EQ(HdgfxIlkCommitLvds(&Mmio, Current, Target), HdgfxModesetSuccess);
+    CHECK_EQ(*FakeSlot(Fake, HDGFX_REG(PIPE_SRC, 0)), 0x055502FF);
+    CHECK_EQ(HDGFX_GET(*FakeSlot(Fake, HDGFX_REG(PCH_LVDS, 0)), LVDS_ENABLE), 1);
+    CHECK_EQ(HDGFX_GET(*FakeSlot(Fake, HDGFX_REG(PCH_LVDS, 0)), LVDS_TRANSCODER_CPT), 0);
+    CHECK_EQ(*FakeSlot(Fake, HDGFX_REG(PCH_DPLL_SEL, 0)) & 0xF, 0x8);
+    CHECK_EQ(HDGFX_GET(*FakeSlot(Fake, HDGFX_REG(FDI_TX_CTL, 0)), FDI_TX_TRAINING), 3);
+    CHECK_EQ(HDGFX_GET(*FakeSlot(Fake, HDGFX_REG(PCH_PP_STATUS, 0)), PP_STATUS_ON), 1);
+
+    HdgfxSnbReadDisplayState(&Mmio, Current);
+    Mismatch = HdgfxCompareLvdsState(Target, Current);
+    if (Mismatch)
+    {
+        fprintf(stderr, "LVDS readback differs in %s\n", Mismatch);
+        Failures++;
+    }
+    free(Target);
+    free(Current);
+    free(Fake);
 }
 
 static const HDGFX_DTD DpTiming =
@@ -974,6 +1036,7 @@ main(void)
     TestInitEngine();
     TestRing();
     TestVga();
+    TestLvds();
     TestBatchScan();
     TestPpgtt();
     TestDpSink();

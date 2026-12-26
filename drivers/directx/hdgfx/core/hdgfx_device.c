@@ -121,6 +121,7 @@ static const struct
     { 0x0042, &HdgfxIronlake },
     { 0x0046, &HdgfxIronlake },
     { 0x0122, &HdgfxSandyBridge },
+    { 0x0126, &HdgfxSandyBridge },
     { 0x0166, &HdgfxIvyBridge },
 };
 

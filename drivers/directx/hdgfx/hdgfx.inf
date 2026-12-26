@@ -25,6 +25,7 @@ DefaultDestDir=12
 %HdGfx.DeviceDesc%=HdGfx_Install,PCI\VEN_8086&DEV_0042
 %HdGfx.DeviceDesc%=HdGfx_Install,PCI\VEN_8086&DEV_0046
 %HdGfx.Snb.DeviceDesc%=HdGfx_Install,PCI\VEN_8086&DEV_0122
+%HdGfx.Snb.DeviceDesc%=HdGfx_Install,PCI\VEN_8086&DEV_0126
 %HdGfx.Ivb.DeviceDesc%=HdGfx_Install,PCI\VEN_8086&DEV_0166
 
 [HdGfx_Install]
