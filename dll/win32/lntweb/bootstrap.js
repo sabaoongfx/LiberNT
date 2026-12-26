@@ -16828,6 +16828,10 @@
             }
             return style;
         };
+        const sheetText = owner => {
+            const changed = changedRules.get(owner);
+            return changed && changed.sheet === owner.sheet ? changed.rules.join("\n") : sheetSource(owner);
+        };
         const fontRules = new Map();
         const collectFontRules = (text, base, found, depth) => {
             if (!fontRules.has(text)) {
@@ -16854,8 +16858,7 @@
                 for (const { owner, media } of style.sheets) {
                     if (owner.disabled === true || media && !mediaHolds(media))
                         continue;
-                    const changed = changedRules.get(owner), text = changed && changed.sheet === owner.sheet ? changed.rules.join("\n") : sheetSource(owner);
-                    collectFontRules(text, tag(owner) === "link" ? resolve(rawAttribute(owner, "href") || "") || "" : "", foundFontRules, 0);
+                    collectFontRules(sheetText(owner), tag(owner) === "link" ? resolve(rawAttribute(owner, "href") || "") || "" : "", foundFontRules, 0);
                 }
             }
             return foundFontRules;
@@ -16880,7 +16883,7 @@
             for (const entry of style.sheets) {
                 if (entry.owner.disabled === true || entry.media && !mediaHolds(entry.media))
                     continue;
-                entry.sheet ??= parsedSheet(sheetSource(entry.owner));
+                entry.sheet ??= parsedSheet(sheetText(entry.owner));
                 const index = rulesFor(entry.sheet, k);
                 last.plain = last.important = -1;
                 for (const key of known.keys) {
@@ -17167,6 +17170,7 @@
                 changedRules.set(el, { sheet, rules });
                 const watch = renderWatch(el.ownerDocument);
                 forget(watch, el);
+                watch.styles = null;
                 watch.version++;
                 return result;
             } });
