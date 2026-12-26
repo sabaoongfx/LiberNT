@@ -415,8 +415,10 @@ FwRaiseGopMode(
     BootServices->FreePool(Handles);
 
     if (!Preferred ||
-        ConsoleGop->Mode->Info->HorizontalResolution >= Width ||
-        ConsoleGop->Mode->Info->VerticalResolution >= Height)
+        ConsoleGop->Mode->Info->HorizontalResolution > Width ||
+        ConsoleGop->Mode->Info->VerticalResolution > Height ||
+        (ConsoleGop->Mode->Info->HorizontalResolution == Width &&
+         ConsoleGop->Mode->Info->VerticalResolution == Height))
     {
         return;
     }
