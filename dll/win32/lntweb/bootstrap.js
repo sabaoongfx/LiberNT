@@ -16695,6 +16695,18 @@
         };
         /* the rules of a sheet in order: the sheets that @import names are not read */
         const parsedSheets = new Map();
+        const selectorList = text => {
+            const list = [""];
+            let depth = 0;
+            for (const [part] of text.matchAll(/\\[^]|"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|[^]/g)) {
+                depth += part === "(" || part === "[" ? 1 : part === ")" || part === "]" ? -1 : 0;
+                if (part === "," && !depth)
+                    list.push("");
+                else
+                    list[list.length - 1] += part;
+            }
+            return list;
+        };
         const parseRules = text => {
             const rules = [];
             let at = 0;
@@ -16728,7 +16740,7 @@
                 if (media)
                     rules.push(...parseRules(body).map(rule => ({ ...rule, media: [media[1].trim(), ...(rule.media || [])] })));
                 else if (head && head[0] !== "@")
-                    for (const selector of head.split(/,(?![^(\[]*[)\]])/))
+                    for (const selector of (/["'\\[(]/.test(head) ? selectorList(head) : head.split(",")))
                         rules.push({ selector: selector.trim(), body });
             }
             return rules;
