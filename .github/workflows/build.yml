@@ -146,7 +146,7 @@ jobs:
         [ "$BUILD_TYPE" = "release" ] && case "${{matrix.arch}}" in i386|amd64) FLAGS="$FLAGS -DBOOTLOADER_WIM_RAMDISK=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS -DENABLE_LNTWEB=ON"
         FLAGS="$FLAGS -DBOOTLOADER_DEBUG_PORT=FILE"
-        FLAGS="$FLAGS -DENABLE_BCM43224=ON -DBOOTLOADER_WIM_RAMDISK=ON"
+        FLAGS="$FLAGS -DENABLE_BCM43224=OFF -DBOOTLOADER_WIM_RAMDISK=ON"
         case "${{matrix.compiler}}-${{matrix.arch}}" in gcc-i386|clang-amd64) FLAGS="$FLAGS -DENABLE_RDPSERVER=ON -DRDPSERVER_FROM_SOURCE=ON" ;; esac
         [ "$LIVE_CD" = "true" ] || FLAGS="$FLAGS -DPREINSTALL_IMAGE_SIZE_MB=4096"
         ./configure.sh $FLAGS -a ${{matrix.arch}} \
@@ -257,10 +257,15 @@ jobs:
           gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true
         done
 
-    - name: Check that the BCM43224 driver was built
+    # The driver only identifies the adapter, and would hold it against a Broadcom driver that can connect
+    - name: Check that the BCM43224 driver was left out
       run: |
-        ls -l ${{steps.configure.outputs.outdir}}/drivers/network/dd/bcm43224/bcm43224.sys
-        grep -rl --include='*.lst' bcm43224.sys ${{steps.configure.outputs.outdir}}
+        OUT=${{steps.configure.outputs.outdir}}
+        grep -x 'ENABLE_BCM43224:BOOL=OFF' "$OUT/CMakeCache.txt"
+        if grep -rlE --include='*.lst' 'bcm43224\.(sys|inf)' "$OUT"; then
+          echo "The BCM43224 driver is still in an image"
+          exit 1
+        fi
 
     - name: Name artifacts
       id: images
