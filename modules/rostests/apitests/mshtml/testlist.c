@@ -105,6 +105,7 @@ extern void func_ViewParallel(void);
 extern void func_ViewReply(void);
 extern void func_ViewScripts(void);
 extern void func_ViewStream(void);
+extern void func_ViewWidth(void);
 extern void func_XMLHttpRequestSync(void);
 
 const struct test winetest_testlist[] =
@@ -213,6 +214,7 @@ const struct test winetest_testlist[] =
     { "ViewReply", func_ViewReply },
     { "ViewScripts", func_ViewScripts },
     { "ViewStream", func_ViewStream },
+    { "ViewWidth", func_ViewWidth },
     { "XMLHttpRequestSync", func_XMLHttpRequestSync },
     { 0, 0 }
 };

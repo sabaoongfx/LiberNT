@@ -49,6 +49,7 @@ list(APPEND SOURCE
     ViewReply.c
     ViewScripts.c
     ViewStream.c
+    ViewWidth.c
     XMLHttpRequestSync.c
     testlist.c)
 
