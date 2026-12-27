@@ -9701,7 +9701,7 @@
         settleFonts();
         const base = document.querySelector("base[href]");
         for (const link of [...document.querySelectorAll("link[href]")]) {
-            if (/(^|\s)stylesheet(\s|$)/i.test(link.getAttribute("rel") || ""))
+            if (link.getAttribute("href") && /(^|\s)stylesheet(\s|$)/i.test(link.getAttribute("rel") || ""))
                 N.stylesheet(link.getAttribute("href"), base ? base.getAttribute("href") : "");
         }
         g.__lntLoadFrames(() => (g.__lntWhenScriptsLoaded || (fn => fn()))(() => {
@@ -16683,7 +16683,7 @@
         const sheetSource = el => {
             if (tag(el) === "style")
                 return String(el.textContent || "");
-            const url = resolve(rawAttribute(el, "href") || "");
+            const href = rawAttribute(el, "href"), url = href && resolve(href);
             if (!url)
                 return "";
             if (!linkedTexts.has(url)) {
