@@ -19,6 +19,8 @@
 namespace std
 {
 using ::round;
+inline float round(float value) { return __builtin_roundf(value); }
+inline long double round(long double value) { return __builtin_roundl(value); }
 inline double nearbyint(double value) { return __builtin_nearbyint(value); }
 inline float nearbyint(float value) { return __builtin_nearbyintf(value); }
 inline long lround(double value) { return __builtin_lround(value); }
@@ -31,6 +33,12 @@ inline bool isnan(double value) { return __builtin_isnan(value); }
 inline bool isfinite(float value) { return __builtin_isfinite(value); }
 inline bool isfinite(double value) { return __builtin_isfinite(value); }
 inline bool isfinite(long double value) { return __builtin_isfinite(value); }
+constexpr int fpclassify(double value) { return __builtin_fpclassify(FP_NAN, FP_INFINITE, FP_NORMAL, FP_SUBNORMAL, FP_ZERO, value); }
+constexpr int fpclassify(float value) { return __builtin_fpclassify(FP_NAN, FP_INFINITE, FP_NORMAL, FP_SUBNORMAL, FP_ZERO, value); }
+constexpr int fpclassify(long double value) { return __builtin_fpclassify(FP_NAN, FP_INFINITE, FP_NORMAL, FP_SUBNORMAL, FP_ZERO, value); }
+constexpr bool signbit(float value) { return __builtin_signbit(value); }
+constexpr bool signbit(double value) { return __builtin_signbit(value); }
+constexpr bool signbit(long double value) { return __builtin_signbit(value); }
 }
 #endif
 #include <sal.h>
