@@ -862,6 +862,9 @@ Container::PickFace(const std::string &Families, int &Weight, bool &Italic)
             Italic = Best->Italic;
             return Best->Face;
         }
+        /* the code font of the system: pages name it before monospace, whose Courier New has very thin strokes */
+        if (Lower == "ui-monospace")
+            Name = "Cascadia Mono";
         if (const wchar_t *Generic = GenericFace(Lower))
         {
             Result = Generic;

@@ -4221,7 +4221,7 @@ TestShadowTrees(const char *Library, size_t LibraryLength, const char *Bootstrap
     JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
     char *Text;
 
-    LoadPage(Runtime, Context, Page, "https://portal.example/shadow", 1);
+    LoadPage(Runtime, Context, Page, "https://portal.example/shadow", true);
     Run(Context, "var tree, c = document.getElementById('c'); var drawn = function () { var html = __lntSerialize();"
                  "return html.slice(html.indexOf('>', html.indexOf('<x-card')) + 1, html.indexOf('</x-card>')).replace(/ data-[\\w-]+=\"[^\"]*\"/g, ''); };"
                  "var time = function (options, value, unit) { return new Intl.RelativeTimeFormat('en', options).format(value, unit); }; __lntRenderCheck();");
@@ -4239,6 +4239,51 @@ TestShadowTrees(const char *Library, size_t LibraryLength, const char *Bootstrap
     Text = Query(Context, "__lntSerialize().includes('>light</p>')");
     CHECK(strcmp(Text, "true") == 0, "a tree with its own rules is left out: %s", Text);
     free(Text);
+    for (size_t Index = 0; Index < sizeof(Values) / sizeof(Values[0]); Index++)
+    {
+        Text = Query(Context, Values[Index].Code);
+        CHECK(strcmp(Text, Values[Index].Expected) == 0, "%s: %s", Values[Index].Code, Text);
+        free(Text);
+    }
+    Close(Runtime, Context);
+}
+
+static void
+TestDateFormat(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const struct
+    {
+        const char *Code;
+        const char *Expected;
+    } Values[] = {
+        { "date({})", "1/2/2027" },
+        { "date({ month: 'short', day: 'numeric', year: 'numeric' })", "Jan 2, 2027" },
+        { "date({ weekday: 'long', month: 'long', day: 'numeric' })", "Saturday, January 2" },
+        { "date({ month: 'long', year: 'numeric' })", "January 2027" },
+        { "date({ day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })",
+          "Jan 2, 2027, 3:04 PM UTC" },
+        { "date({ hour: 'numeric', minute: 'numeric', hour12: false })", "15:04" },
+        { "date({ weekday: 'short', hour: 'numeric' })", "Sat 3 PM" },
+        { "date({ dateStyle: 'full', timeStyle: 'short' })", "Saturday, January 2, 2027 at 3:04 PM" },
+        { "date({ dateStyle: 'short' })", "1/2/27" },
+        { "new Date(when).toLocaleDateString('en-US', { timeZone: 'UTC' })", "1/2/2027" },
+        { "new Date(when).toLocaleTimeString('en-US', { timeZone: 'UTC' })", "3:04:09 PM" },
+        { "new Date(when).toLocaleString('en-US', { timeZone: 'UTC' })", "1/2/2027, 3:04:09 PM" },
+        { "new Date(NaN).toLocaleDateString()", "Invalid Date" },
+        { "new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' }).formatToParts(when).map(p => p.type + '=' + p.value).join('|')",
+          "month=Jan|literal= |day=2" },
+        { "[1, 2].map(n => when + n * 864e5).map(Intl.DateTimeFormat('en', { day: 'numeric', timeZone: 'UTC' }).format).join()", "3,4" },
+        { "failure(() => date({ month: 'wide' }))", "RangeError" },
+        { "failure(() => date({ dateStyle: 'full', day: 'numeric' }))", "TypeError" },
+        { "failure(() => new Intl.DateTimeFormat('en').format(NaN))", "RangeError" } };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Text;
+
+    LoadPage(Runtime, Context, "<!DOCTYPE html><html><head></head><body></body></html>", "https://portal.example/dates", true);
+    Run(Context, "var when = Date.UTC(2027, 0, 2, 15, 4, 9), date = function (options) {"
+                 "return new Intl.DateTimeFormat('en-US', Object.assign({ timeZone: 'UTC' }, options)).format(when); };"
+                 "var failure = function (f) { try { f(); return 'none'; } catch (e) { return e.name; } };");
     for (size_t Index = 0; Index < sizeof(Values) / sizeof(Values[0]); Index++)
     {
         Text = Query(Context, Values[Index].Code);
@@ -4402,6 +4447,7 @@ main(int argc, char **argv)
     TestLinkedAnimation(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestAnimationRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestShadowTrees(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestDateFormat(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSupportedLocales(Library, LibraryLength, Bootstrap, BootstrapLength);
     free(Library);
     free(Bootstrap);

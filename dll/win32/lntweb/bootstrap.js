@@ -5099,6 +5099,154 @@
                 Object.defineProperty(Kind.prototype, "toLocaleString", { configurable: true, writable: true, enumerable: false,
                     value: { toLocaleString(locales, options) { return formatNumber(numberSettings(locales, options), valueOf.call(this)); } }.toLocaleString });
             }
+            /* FIXME: only English as written in the United States, and only the time zone of the computer and UTC */
+            const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+            const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+            const NUMBER_WIDTHS = ["numeric", "2-digit"], NAME_WIDTHS = ["long", "short", "narrow"], DATE_STYLES = ["full", "long", "medium", "short"];
+            const DATE_FIELDS = { weekday: NAME_WIDTHS, year: NUMBER_WIDTHS, month: [...NUMBER_WIDTHS, ...NAME_WIDTHS], day: NUMBER_WIDTHS };
+            const TIME_FIELDS = { hour: NUMBER_WIDTHS, minute: NUMBER_WIDTHS, second: NUMBER_WIDTHS, fractionalSecondDigits: ["1", "2", "3"] };
+            const dateFormats = new WeakMap();
+            const dateSettings = (locales, options, needed = "any", initial = "date") => {
+                const o = options === null ? bad(TypeError, "The options are null") : Object(options ?? {});
+                const choice = (key, allowed) => o[key] === undefined ? undefined : allowed.includes(String(o[key])) ? String(o[key])
+                    : bad(RangeError, "Value " + o[key] + " out of range for Intl.DateTimeFormat options property " + key);
+                const s = { locale: pickLocale(locales), calendar: "gregory", numberingSystem: "latn", timeZone: "UTC" };
+                const utc = o.timeZone !== undefined && /^(utc|gmt|etc\/(utc|gmt))$/i.test(o.timeZone);
+                if (o.timeZone !== undefined && !utc && !/^([a-z]+[a-z0-9_+-]*(\/[a-z0-9_+-]+)*|[+-]\d\d(:?\d\d)?)$/i.test(o.timeZone))
+                    bad(RangeError, "Invalid time zone specified: " + o.timeZone);
+                const shown = {};
+                for (const [key, allowed] of Object.entries({ ...DATE_FIELDS, ...TIME_FIELDS }))
+                    shown[key] = choice(key, allowed);
+                shown.timeZoneName = choice("timeZoneName", ["short", "long", "shortOffset", "longOffset", "shortGeneric", "longGeneric"]);
+                const dateStyle = choice("dateStyle", DATE_STYLES), timeStyle = choice("timeStyle", DATE_STYLES);
+                const cycle = choice("hourCycle", ["h11", "h12", "h23", "h24"]);
+                const has = fields => Object.keys(fields).some(key => shown[key] !== undefined);
+                if (dateStyle || timeStyle) {
+                    if (has(shown))
+                        bad(TypeError, "Can't set option when dateStyle or timeStyle is used");
+                    if (dateStyle && needed === "time" || timeStyle && needed === "date")
+                        bad(TypeError, "Invalid option : " + (needed === "time" ? "dateStyle" : "timeStyle"));
+                    if (dateStyle)
+                        Object.assign(shown, dateStyle === "short" ? { year: "2-digit", month: "numeric", day: "numeric" }
+                            : { weekday: dateStyle === "full" ? "long" : undefined, year: "numeric", month: dateStyle === "medium" ? "short" : "long", day: "numeric" });
+                    if (timeStyle)
+                        Object.assign(shown, { hour: "numeric", minute: "2-digit", second: timeStyle === "short" ? undefined : "2-digit",
+                                               timeZoneName: timeStyle === "full" ? "long" : timeStyle === "long" ? "short" : undefined });
+                } else if (!(needed !== "time" && has(DATE_FIELDS) || needed !== "date" && has(TIME_FIELDS))) {
+                    if (initial !== "time")
+                        Object.assign(shown, { year: "numeric", month: "numeric", day: "numeric" });
+                    if (initial !== "date")
+                        Object.assign(shown, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+                }
+                if (shown.hour) {
+                    s.hourCycle = o.hour12 !== undefined ? (o.hour12 ? "h12" : "h23") : cycle ?? "h12";
+                    s.hour12 = s.hourCycle === "h12" || s.hourCycle === "h11";
+                }
+                for (const [key, value] of Object.entries({ ...shown, ...dateStyle || timeStyle ? { dateStyle, timeStyle } : {} }))
+                    if (value !== undefined)
+                        s[key] = key === "fractionalSecondDigits" ? +value : value;
+                return { s, utc, joint: dateStyle === "full" || dateStyle === "long" || !dateStyle && shown.month === "long" ? " at " : ", " };
+            };
+            const zoneName = (style, utc, offset) => {
+                if (utc && !/Offset/.test(style))
+                    return style === "short" ? "UTC" : style === "long" ? "Coordinated Universal Time" : "GMT";
+                const size = Math.abs(offset), hours = Math.floor(size / 60), minutes = size % 60, long = /^long/.test(style);
+                return "GMT" + (size ? (offset > 0 ? "+" : "-") + (long ? String(hours).padStart(2, "0") : hours) + (long || minutes ? ":" + String(minutes).padStart(2, "0") : "") : "");
+            };
+            const dateParts = ({ s, utc, joint }, value) => {
+                const time = value === undefined ? Date.now() : Number(value);
+                if (!(Math.abs(time) <= 8.64e15))
+                    bad(RangeError, "Invalid time value");
+                const date = new Date(time), offset = utc ? 0 : -date.getTimezoneOffset(), local = new Date(time + offset * 60000);
+                const parts = [], put = (type, text) => { parts.push({ type, value: String(text) }); }, text = value => put("literal", value);
+                const named = (names, style, index) => style === "long" ? names[index] : names[index].slice(0, style === "short" ? 3 : 1);
+                const number = (style, n) => style === "2-digit" ? String(n % 100).padStart(2, "0") : String(n);
+                const words = NAME_WIDTHS.includes(s.month), full = local.getUTCFullYear(), era = full > 0 ? full : 1 - full;
+                if (s.weekday) {
+                    if (s.day && !s.month && !s.year) {
+                        put("day", number(s.day, local.getUTCDate()));
+                        text(" ");
+                    }
+                    put("weekday", named(WEEKDAYS, s.weekday, local.getUTCDay()));
+                }
+                const fields = [s.month && ["month", words ? named(MONTHS, s.month, local.getUTCMonth()) : number(s.month, local.getUTCMonth() + 1)],
+                                s.day && !(s.weekday && !s.month && !s.year) && ["day", number(s.day, local.getUTCDate())],
+                                s.year && ["year", number(s.year, era)]].filter(Boolean);
+                fields.forEach((field, at) => {
+                    if (at)
+                        text(!words ? "/" : field[0] === "year" && s.day ? ", " : " ");
+                    else if (parts.length)
+                        text(", ");
+                    put(...field);
+                });
+                if (s.hour || s.minute || s.second || s.fractionalSecondDigits) {
+                    if (parts.length)
+                        text(s.weekday && !fields.length && !s.day ? " " : joint);
+                    const start = parts.length, hour = local.getUTCHours(), next = mark => { if (parts.length > start) text(mark); };
+                    if (s.hour)
+                        put("hour", s.hour12 ? number(s.hour, s.hourCycle === "h12" ? hour % 12 || 12 : hour % 12)
+                                             : String(s.hourCycle === "h24" ? hour || 24 : hour).padStart(2, "0"));
+                    if (s.minute) {
+                        next(":");
+                        put("minute", s.hour || s.second ? String(local.getUTCMinutes()).padStart(2, "0") : local.getUTCMinutes());
+                    }
+                    if (s.second) {
+                        next(":");
+                        put("second", s.minute ? String(local.getUTCSeconds()).padStart(2, "0") : local.getUTCSeconds());
+                    }
+                    if (s.fractionalSecondDigits) {
+                        next(".");
+                        put("fractionalSecond", String(local.getUTCMilliseconds()).padStart(3, "0").slice(0, s.fractionalSecondDigits));
+                    }
+                    if (s.hour && s.hour12) {
+                        text(" ");
+                        put("dayPeriod", hour < 12 ? "AM" : "PM");
+                    }
+                }
+                if (s.timeZoneName) {
+                    if (parts.length)
+                        text(s.hour || s.minute || s.second ? " " : ", ");
+                    put("timeZoneName", zoneName(s.timeZoneName, utc, offset));
+                }
+                return parts;
+            };
+            const formatDate = (settings, value) => dateParts(settings, value).map(part => part.value).join("");
+            const DateTimeFormat = function DateTimeFormat(locales, options) {
+                const format = new.target ? this : Object.create(DateTimeFormat.prototype);
+                dateFormats.set(format, dateSettings(locales, options));
+                return format;
+            };
+            const dateFormatOf = format => dateFormats.get(format) || bad(TypeError, "This is not an Intl.DateTimeFormat");
+            const boundDates = new WeakMap();
+            const dateMethods = {
+                get format() {
+                    const settings = dateFormatOf(this);
+                    if (!boundDates.has(this))
+                        boundDates.set(this, value => formatDate(settings, value));
+                    return boundDates.get(this);
+                },
+                formatToParts(value) { return dateParts(dateFormatOf(this), value); },
+                /* FIXME: the parts that both dates share are written twice */
+                formatRange(start, end) {
+                    const from = formatDate(dateFormatOf(this), start), to = formatDate(dateFormatOf(this), end);
+                    return from === to ? from : from + " \u2013 " + to;
+                },
+                resolvedOptions() { return { ...dateFormatOf(this).s }; }
+            };
+            for (const [name, member] of Object.entries(Object.getOwnPropertyDescriptors(dateMethods)))
+                Object.defineProperty(DateTimeFormat.prototype, name, { ...member, enumerable: false });
+            Object.defineProperty(DateTimeFormat.prototype, Symbol.toStringTag, { configurable: true, value: "Intl.DateTimeFormat" });
+            Object.defineProperty(DateTimeFormat, "prototype", { writable: false });
+            Object.defineProperty(DateTimeFormat, "supportedLocalesOf", Object.getOwnPropertyDescriptor(NumberFormat, "supportedLocalesOf"));
+            Object.defineProperty(g.Intl, "DateTimeFormat", { configurable: true, writable: true, enumerable: false, value: DateTimeFormat });
+            const writtenDate = (date, ...how) => Number.isNaN(Date.prototype.getTime.call(date)) ? "Invalid Date" : formatDate(dateSettings(...how), date);
+            const dateTexts = {
+                toLocaleString(locales, options) { return writtenDate(this, locales, options, "any", "all"); },
+                toLocaleDateString(locales, options) { return writtenDate(this, locales, options, "date", "date"); },
+                toLocaleTimeString(locales, options) { return writtenDate(this, locales, options, "time", "time"); }
+            };
+            for (const [name, value] of Object.entries(dateTexts))
+                Object.defineProperty(Date.prototype, name, { configurable: true, writable: true, enumerable: false, value });
             const pageFrames = new Map(), pageObservers = new Set();
             let runningFrames = null, nextFrame = 1, frameTimer = false, observersDue = false;
             const startFrame = () => {
