@@ -70,7 +70,7 @@ Google shows its simple page or a robot check: do not work around it.
 
 ## Setting up on Linux
 
-1. `git fetch origin && git switch browser-litehtml-update`
+1. `git fetch origin && git switch browser-simple-web-browser` (PR #5261; the release-build work is on this branch)
 2. Build amd64: `CCACHE_DISABLE=1 ninja -C output-Clang-amd64-debug lntweb iexplore mshtml_apitest`; the disk image
    target is `liberntimg`.
 3. Host tests: configure `submodules/host-tests` in a folder outside the tree, then
