@@ -167,7 +167,10 @@ namespace litehtml
         _text_overflow_,
 
         // CSS clip-path is appended here for the same reason.
-        _clip_path_, )
+        _clip_path_,
+
+        // The states of the top layer and @keyframes are appended here for the same reason.
+        _popover_open_, _modal_, _keyframes_, )
 #undef STRING_ID
     extern const string_id empty_id; // _id("")
     extern const string_id star_id;  // _id("*")

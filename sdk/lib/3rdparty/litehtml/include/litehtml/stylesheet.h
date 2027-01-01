@@ -226,6 +226,15 @@ namespace litehtml
         std::int64_t               m_next_order = 0;
         bool                       m_has_import = false;
         std::shared_ptr<selector_matches> m_matches;
+        // The last frames of the @keyframes rules by name, and the styles that end with one of them.
+        struct held_animation
+        {
+            std::shared_ptr<style>   end_style;
+            std::vector<std::string> names;
+            std::string              baseurl;
+        };
+        std::unordered_map<std::string, css_token_vector> m_last_frames;
+        std::vector<held_animation>                       m_held_animations;
 
       public:
         const css_selector::vector& selectors() const
@@ -303,6 +312,10 @@ namespace litehtml
         bool parse_import_rule(const raw_rule::ptr& rule, const std::string& baseurl,
                                const std::shared_ptr<document>& doc, const media_query_list_list::ptr& media,
                                css_layer* layer);
+        void parse_keyframes_rule(const raw_rule::ptr& rule);
+        void note_held_animation(const css_token_vector& block, const std::shared_ptr<style>& style,
+                                 const std::string& baseurl);
+        void hold_last_frames(const std::shared_ptr<document>& doc);
         // https://drafts.csswg.org/css-cascade-5/#at-layer
         void       parse_layer_statement(const raw_rule::ptr& rule, css_layer* parent);
         void       parse_layer_block(const raw_rule::ptr& rule, const std::string& baseurl,

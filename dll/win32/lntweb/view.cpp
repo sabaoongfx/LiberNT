@@ -636,6 +636,15 @@ FocusProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD
     return DefSubclassProc(Hwnd, Message, WParam, LParam);
 }
 
+/* Whether a page gets the Escape key, which closes its popups, before the dialog keys of the window do */
+static bool
+WantsEscape(const View *Self, LPARAM LParam)
+{
+    const MSG *Key = (const MSG *)LParam;
+
+    return Self && Self->Browser && Self->Engine && Key && Key->message == WM_KEYDOWN && Key->wParam == VK_ESCAPE;
+}
+
 static LRESULT CALLBACK
 FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD_PTR Data)
 {
@@ -648,6 +657,8 @@ FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD
 
         if (Id)
             PostKeyMessage(Self, Message, WParam, Id);
+        if (Message == WM_GETDLGCODE && WantsEscape(Self, LParam))
+            return DefSubclassProc(Hwnd, Message, WParam, LParam) | DLGC_WANTMESSAGE;
         if ((Message == WM_PAINT || Message == WM_PRINTCLIENT) && ShowsCover(Self, Self->Controls[Index].get()))
         {
             PAINTSTRUCT Ps;
@@ -2325,7 +2336,7 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             break;
 
         case WM_GETDLGCODE:
-            return DLGC_WANTARROWS | DLGC_WANTCHARS;
+            return DLGC_WANTARROWS | DLGC_WANTCHARS | (WantsEscape(Self, LParam) ? DLGC_WANTMESSAGE : 0);
 
         case WM_LNTWEB_SCROLL_KEY:
             if (Self && (LONG)WParam == Self->Sequence)

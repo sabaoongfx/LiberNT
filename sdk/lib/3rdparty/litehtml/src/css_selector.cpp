@@ -507,6 +507,9 @@ namespace litehtml
             "disabled",
             "enabled",
             "placeholder-shown",
+            // Top layer states, which the container sets.
+            "popover-open",
+            "modal",
             // Tree-Structural pseudo-classes  https://www.w3.org/TR/selectors-4/#structural-pseudos
             "root",
             "empty",
@@ -998,7 +1001,7 @@ namespace litehtml
                 }
                 m_looks_inside = m_looks_inside || attr.name == _has_;
                 if(!is_one_of(attr.name, _is_, _where_, _not_, _hover_, _active_, _focus_, _focus_visible_, _link_, _root_,
-                              _lang_, _checked_, _disabled_, _enabled_, _placeholder_shown_))
+                              _lang_, _checked_, _disabled_, _enabled_, _placeholder_shown_, _popover_open_, _modal_))
                 {
                     m_depends_on_others = true;
                 }

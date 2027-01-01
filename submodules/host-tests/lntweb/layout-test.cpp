@@ -1649,6 +1649,170 @@ TestClipPath(void)
     }
 }
 
+/* Gives elements the state that the page writer marked, as the browser does */
+class StateContainer : public ClipContainer
+{
+public:
+    bool Inside = false;
+    bool keeps_document_source() const override { return true; }
+    SheetStore Store;
+
+    std::shared_ptr<const litehtml::parsed_stylesheets> get_parsed_stylesheets() { return Store.Kept; }
+    void keep_parsed_stylesheets(const std::shared_ptr<const litehtml::parsed_stylesheets> &Parsed) { Store.Kept = Parsed; }
+    std::shared_ptr<litehtml::selector_matches> exchange_selector_matches(const std::shared_ptr<litehtml::selector_matches> &Matches)
+    {
+        return std::exchange(Store.Matches, Matches);
+    }
+    litehtml::element::ptr create_element(const char *Name, const litehtml::string_map &Attributes,
+                                          const std::shared_ptr<litehtml::document> &Document) override
+    {
+        const char *State = Inside ? nullptr : lntweb::MarkedState(Attributes);
+        litehtml::element::ptr Element;
+
+        if (!State)
+            return nullptr;
+        Inside = true;
+        Element = Document->create_element(Name, Attributes);
+        Inside = false;
+        Element->set_pseudo_class(litehtml::_id(State), true);
+        return Element;
+    }
+};
+
+static void
+TestTopLayer(void)
+{
+    /* the popup is in a small box that cuts off its content, under a box with a high z-index */
+    static const char Page[] = "<!DOCTYPE html><style>body{margin:0}#m{margin:0;padding:0;border:0;width:50px;height:20px;background:#030000;left:70px;top:90px;right:auto;bottom:auto}"
+                               "#m:popover-open{height:30px}#m:not(:popover-open){display:none}</style>"
+                               "<div style='position:relative;overflow:hidden;width:40px;height:10px;margin:60px 0 0 60px;z-index:1;color:#040000'>"
+                               "<p id=m style='%s' data-lnt-box=%s><b style='background:currentColor;display:block;height:5px'></b></p></div>"
+                               "<div style='position:absolute;z-index:9;left:0;top:0;width:300px;height:300px;background:#050000'></div>";
+    static const struct
+    {
+        const char *Style, *State, *Expected;
+        int Y, Height;
+    } Cases[] = { { "", "closed", "5:", 0, 0 },
+                  { "", "popover", "5: 3: 0:[70,90 50x30]", 90, 30 },
+                  { "position:absolute", "popover", "5: 3: 0:[70,90 50x30]", 90, 30 },
+                  { "position:relative", "popover", "5: 3: 0:[70,90 50x30]", 90, 30 },
+                  { "position:absolute;z-index:-1", "popover", "5: 3: 0:[70,90 50x30]", 90, 30 } };
+
+    for (const auto &Case : Cases)
+    {
+        StateContainer Container;
+        char Html[2048];
+        litehtml::position All(0, 0, 1000, 1000);
+
+        snprintf(Html, sizeof(Html), Page, Case.Style, Case.State);
+        litehtml::document::ptr Document = Load(Container, Html);
+        /* a page is only changed in place when its style sheets were kept from the page before */
+        Document = Load(Container, Html);
+        Container.Regions.clear();
+        Document->draw(0, 0, 0, &All);
+        if (Container.Regions != Case.Expected)
+        {
+            printf("popup %s %s: drew %s, expected %s\n", Case.State, Case.Style, Container.Regions.c_str(), Case.Expected);
+            Failures++;
+        }
+        if (Case.Height)
+            EXPECT("#m", 70, Case.Y, 50, Case.Height);
+        /* the same popup, opened and closed in the page that is shown */
+        for (const char *State : { "closed", Case.State, "closed" })
+        {
+            snprintf(Html, sizeof(Html), Page, Case.Style, State);
+            bool Changed = Document->update_from_string(Html);
+            Document->render(1000);
+            Container.Regions.clear();
+            Document->draw(0, 0, 0, &All);
+            if (!Changed || Container.Regions != (strcmp(State, "closed") ? Case.Expected : Cases[0].Expected))
+            {
+                printf("popup %s %s, changed in place %d: drew %s\n", State, Case.Style, Changed, Container.Regions.c_str());
+                Failures++;
+            }
+        }
+    }
+}
+
+/* A tooltip as github.com makes it, with the rules that a shadow tree has for its host */
+static void
+TestTooltip(void)
+{
+    static const char Html[] =
+        "<!DOCTYPE html><html><head><style>:where(x-tip){--top:var(--at-top,0);--left:var(--at-left,0);padding:var(--pad) 8px !important;background:#060000 !important;"
+        "border:0 !important;opacity:0;width:max-content !important;inset:var(--top) auto auto var(--left) !important;overflow:visible !important}"
+        ":where(x-tip):where(:is(.n,.s)){--top:calc(var(--at-top,0) + var(--offset,0.25rem));--left:var(--at-left)}"
+        ":where(x-tip):after{position:absolute;display:block;left:0;right:0;height:4px;content:''}:where(x-tip):where(.s):after{bottom:100%}"
+        "@keyframes in{from{opacity:0}to{opacity:1}}:where(x-tip):where(:popover-open),:where(x-tip):where(:popover-open):before{animation-name:in;animation-fill-mode:forwards}"
+        "</style><style>:root{--pad:4px}body{margin:0}.pa{position:absolute !important}</style></head><body><p>a <x-tip popover=manual data-lnt-box=popover class='pa s' "
+        "style='--at-top:90px;--at-left:70px'><b style='display:block;width:30px;height:10px'></b></x-tip></p></body></html>";
+    StateContainer Container;
+    litehtml::document::ptr Document = Load(Container, Html);
+    litehtml::position All(0, 0, 1000, 1000);
+
+    EXPECT("x-tip", 78, 98, 30, 10);
+    Container.Opacities.clear();
+    Container.Regions.clear();
+    Document->draw(0, 0, 0, &All);
+    if (Container.Regions != "6:" || !Container.Opacities.empty())
+    {
+        printf("tooltip: drew %s with %d opacities\n", Container.Regions.c_str(), (int)Container.Opacities.size());
+        Failures++;
+    }
+}
+
+static void
+TestSupportedSelectors(void)
+{
+    static const struct
+    {
+        const char *Condition;
+        int Width;
+    } Cases[] = { { "selector(:popover-open)", 20 }, { "not selector(:popover-open)", 10 }, { "selector(a > .b:has(i))", 20 },
+                  { "selector(:no-such-state)", 10 }, { "not selector(:no-such-state)", 20 }, { "selector(a, b)", 10 },
+                  { "no-such-test(a)", 10 }, { "selector(:modal) and (display: block)", 20 } };
+
+    for (const auto &Case : Cases)
+    {
+        TestContainer Container;
+        litehtml::document::ptr Document = Load(Container, std::string("<!DOCTYPE html><style>#a{width:10px}@supports ") + Case.Condition +
+                                                               "{#a{width:20px}}</style><div id=a>a</div>");
+
+        if ((int)Document->root()->select_one("#a")->get_placement().width != Case.Width)
+        {
+            printf("@supports %s: expected %d\n", Case.Condition, Case.Width);
+            Failures++;
+        }
+    }
+}
+
+static void
+TestHeldAnimations(void)
+{
+    static const struct
+    {
+        const char *Css;
+        float Expected;
+    } Cases[] = { { "#a{opacity:0;animation:in 1s forwards}@keyframes in{from{opacity:0}to{opacity:.5}}", 0.5f },
+                  { "@keyframes in{0%{opacity:0}50%,100%{opacity:.5}}#a{opacity:0;animation-name:in;animation-fill-mode:both}", 0.5f },
+                  { "#a{opacity:.2;animation:in 1s}@keyframes in{to{opacity:.5}}", 0.2f },
+                  { "#a{opacity:.2;animation:in 1s infinite both}@keyframes in{to{opacity:.5}}", 0.2f },
+                  { "#a{opacity:.2;animation:none 1s forwards}@keyframes in{to{opacity:.5}}", 0.2f } };
+
+    for (const auto &Case : Cases)
+    {
+        TestContainer Container;
+        litehtml::document::ptr Document = Load(Container, std::string("<!DOCTYPE html><style>") + Case.Css + "</style><div id=a>a</div>");
+        float Opacity = Document->root()->select_one("#a")->css().get_opacity();
+
+        if (std::fabs(Opacity - Case.Expected) > 0.001f)
+        {
+            printf("%s: opacity %g, expected %g\n", Case.Css, Opacity, Case.Expected);
+            Failures++;
+        }
+    }
+}
+
 static void
 TestDrawnAgain(void)
 {
@@ -2230,6 +2394,10 @@ main(int argc, char **argv)
     TestGeneratedRules();
     TestLaidOutOnce();
     TestClipPath();
+    TestTopLayer();
+    TestTooltip();
+    TestHeldAnimations();
+    TestSupportedSelectors();
     TestDrawnAgain();
     TestColumnsAgain();
     TestNestedLayouts();

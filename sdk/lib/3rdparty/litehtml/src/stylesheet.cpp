@@ -37,10 +37,11 @@ namespace litehtml
     static bool parse_supports_in_parens(const css_token& token, bool& result, document_container* container)
     {
         // <general-enclosed> = <function-token> <any-value>? )
-        // Any such function is unsupported, so it evaluates to false.
+        // Any such function but selector( <complex-selector> ) is unsupported, so it evaluates to false.
         if(token.type == CV_FUNCTION)
         {
-            result = false;
+            result = lowcase(token.name()) == "selector" &&
+                     parse_selector_list(token.value, strict_mode, no_quirks_mode).size() == 1;
             return true;
         }
         // everything but a block is not a <supports-in-parens> at all
@@ -175,6 +176,97 @@ namespace litehtml
         // To parse a CSS stylesheet, first parse a stylesheet.
         parse_raw_rules(css_parser::parse_stylesheet(input, top_level), baseurl, doc, media, top_level,
                         layer ? layer : &m_outer_layer);
+        hold_last_frames(doc);
+    }
+
+    // https://drafts.csswg.org/css-animations-1/#keyframes
+    void css::parse_keyframes_rule(const raw_rule::ptr& rule)
+    {
+        int index = 0;
+        skip_whitespace(rule->prelude, index);
+        const css_token&  token = at(rule->prelude, index);
+        const std::string name  = token.type == STRING ? token.str() : token.ident();
+        if(name.empty() || rule->block.type != CURLY_BLOCK)
+        {
+            return;
+        }
+        css_token_vector last;
+        for(auto& frame : css_parser::parse_stylesheet(std::move(rule->block.value), false))
+        {
+            if(frame->type == raw_rule::qualified &&
+               std::any_of(frame->prelude.begin(), frame->prelude.end(), [](const css_token& place) {
+                   return lowcase(place.ident()) == "to" || (place.type == PERCENTAGE && place.n.number == 100);
+               }))
+            {
+                last = std::move(frame->block.value);
+            }
+        }
+        m_last_frames[name] = std::move(last);
+    }
+
+    // Animations do not run. One that keeps its last frame is drawn with this frame from the start, because its other
+    // frames would stay forever: what fades in would never be seen.
+    // FIXME: animation-name and animation-fill-mode have to be in the same rule
+    void css::note_held_animation(const css_token_vector& block, const std::shared_ptr<style>& style,
+                                  const std::string& baseurl)
+    {
+        if(std::none_of(block.begin(), block.end(), [](const css_token& token) {
+               return token.type == IDENT && lowcase(token.ident()).compare(0, 9, "animation") == 0;
+           }))
+        {
+            return;
+        }
+        raw_declaration::vector  decls;
+        raw_rule::vector         rules;
+        std::vector<std::string> names;
+        bool                     held = false, endless = false;
+        css_parser::borrow_tokens(block).consume_style_block_contents(decls, rules);
+        for(const auto& decl : decls)
+        {
+            const std::string property = lowcase(decl.name);
+            if(!is_one_of(property, "animation", "animation-name", "animation-fill-mode", "animation-iteration-count"))
+            {
+                continue;
+            }
+            for(const auto& token : decl.value)
+            {
+                const std::string word  = token.ident();
+                held                    = held || is_one_of(word, "forwards", "both");
+                endless                 = endless || word == "infinite";
+                if(!word.empty() && is_one_of(property, "animation", "animation-name"))
+                {
+                    names.push_back(word);
+                }
+            }
+        }
+        if(held && !endless && !names.empty())
+        {
+            m_held_animations.push_back({style, std::move(names), baseurl});
+        }
+    }
+
+    void css::hold_last_frames(const std::shared_ptr<document>& doc)
+    {
+        std::vector<held_animation> waiting;
+        for(auto& held : m_held_animations)
+        {
+            bool found = false;
+            for(const auto& name : held.names)
+            {
+                const auto frame = m_last_frames.find(name);
+                if(frame != m_last_frames.end())
+                {
+                    held.end_style->add(frame->second, held.baseurl, doc ? doc->container() : nullptr,
+                                        doc ? doc->mode() : no_quirks_mode);
+                    found = true;
+                }
+            }
+            if(!found)
+            {
+                waiting.push_back(std::move(held));
+            }
+        }
+        m_held_animations.swap(waiting);
     }
 
     template void css::parse_css_stylesheet(const std::string& input, const std::string& baseurl,
@@ -288,6 +380,11 @@ namespace litehtml
                     }
                     break;
                 }
+
+            case _keyframes_:
+                parse_keyframes_rule(rule);
+                import_allowed = false;
+                break;
 
             default:
                 css_parse_error("unrecognized rule @" + rule->name);
@@ -505,6 +602,7 @@ namespace litehtml
         style::ptr style = std::make_shared<litehtml::style>(); // style block
         // The content of the qualified rule's block is parsed as a style block's contents.
         style->add(rule->block.value, baseurl, doc ? doc->container() : nullptr, doc ? doc->mode() : no_quirks_mode);
+        note_held_animation(rule->block.value, style, baseurl);
 
         for(const auto& sel : list)
         {

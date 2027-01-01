@@ -861,6 +861,11 @@ namespace litehtml
         {
             return;
         }
+        if(is_top_layer())
+        {
+            get_document()->add_to_top_layer(shared_from_this());
+            return;
+        }
         if(css().get_display() == display_contents)
         {
             for(const auto& child : m_children)
@@ -1448,6 +1453,7 @@ namespace litehtml
     bool    element::can_scroll_content(pixel_t /*dy*/) const LITEHTML_RETURN_FUNC(false);
     pixel_t element::scroll_content(pixel_t /*dy*/) LITEHTML_RETURN_FUNC(0_px);
     bool    element::on_lbutton_up(const bool /*is_click*/) LITEHTML_RETURN_FUNC(false);
+    bool    element::is_top_layer() const LITEHTML_RETURN_FUNC(false);
     bool    element::set_pseudo_class(string_id /*cls*/, bool /*add*/) LITEHTML_RETURN_FUNC(false);
     bool    element::set_class(const char* /*pclass*/, bool /*add*/) LITEHTML_RETURN_FUNC(false);
     bool    element::is_replaced() const LITEHTML_RETURN_FUNC(false);

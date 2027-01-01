@@ -2148,7 +2148,8 @@ Container::create_element(const char *TagName, const litehtml::string_map &Attri
         Element = std::make_shared<FrameBox>(Document);
     else if (TagName && strcmp(TagName, "body") == 0)
         Element = std::make_shared<Body>(Document);
-    if (m_InDefaultElement || !Attributes.count("data-lnt-target"))
+    const char *State = m_InDefaultElement ? nullptr : MarkedState(Attributes);
+    if (!State)
         return Element;
     if (!Element)
     {
@@ -2157,7 +2158,11 @@ Container::create_element(const char *TagName, const litehtml::string_map &Attri
         m_InDefaultElement = false;
     }
     if (Element)
-        Element->set_pseudo_class(litehtml::_id("target"), true);
+    {
+        Element->set_pseudo_class(litehtml::_id(State), true);
+        if (Attributes.count("data-lnt-target"))
+            Element->set_pseudo_class(litehtml::_id("target"), true);
+    }
     return Element;
 }
 

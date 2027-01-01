@@ -4,6 +4,7 @@
 #include "document_container.h"
 #include "perf.h"
 #include "types.h"
+#include <limits>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -1073,6 +1074,10 @@ bool litehtml::render_item::compute_paint_transform(pixel_t x, pixel_t y, transf
 
 int litehtml::render_item::stacking_z_index() const
 {
+    if(src_el()->is_top_layer())
+    {
+        return std::numeric_limits<int>::max();
+    }
     if(has_transform() && css().get_position() == element_position_static && !is_flex_item() && !is_grid_item())
     {
         return 0;
@@ -1886,7 +1891,7 @@ void litehtml::render_item::render_positioned_element(const std::shared_ptr<rend
 
 bool litehtml::render_item::creates_stacking_context() const
 {
-    if(is_root() || has_transform())
+    if(is_root() || has_transform() || src_el()->is_top_layer())
     {
         return true;
     }

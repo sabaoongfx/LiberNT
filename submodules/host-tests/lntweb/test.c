@@ -4186,6 +4186,69 @@ TestLinkedAnimation(const char *Library, size_t LibraryLength, const char *Boots
 }
 
 static void
+TestPopovers(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] = "<!DOCTYPE html><html><head></head><body><button id=b popovertarget=m>menu</button><p id=out>text</p>"
+                               "<div id=m popover>menu <i id=in>x</i><button id=sb popovertarget=s type=button>more</button><div id=s popover=auto><input id=f autofocus></div></div>"
+                               "<div id=o popover>other</div><div id=t popover=manual>tip</div><dialog id=d>d</dialog></body></html>";
+    static const struct
+    {
+        const char *Code;
+        const char *Expected;
+    } Steps[] = {
+        { "[$('m').popover, $('t').popover, $('b').popover, $('b').popoverTargetElement.id, $('b').popoverTargetAction, 'popover' in HTMLElement.prototype].join()",
+          "auto,manual,,m,toggle,true" },
+        { "/native code/.test(document.body.showPopover.toString())", "true" },
+        { "marks()", "m:closed,s:closed,o:closed,t:closed,d:closed" },
+        { "check(), $('m').showPopover(), [shown(), $('m').matches(':popover-open'), check(), marks(), told()].join(' ')",
+          "m true true m:popover,s:closed,o:closed,t:closed,d:closed beforetoggle:m:closed>open" },
+        { "$('m').showPopover(), $('m').hidePopover(), $('m').hidePopover(), [shown(), told()].join('|')", "|beforetoggle:m:open>closed" },
+        { "$('b').click(), $('sb').click(), [shown(), document.activeElement.id].join()", "m s,f" },
+        { "press('in'), shown()", "m" },
+        { "$('t').showPopover(), press('out'), shown()", "t" },
+        { "$('m').showPopover(), $('o').showPopover(), shown()", "o t" },
+        { "key(27), key(27), shown()", "t" },
+        { "$('b').click(), press('b'), $('b').click(), shown()", "t" },
+        { "[$('t').togglePopover(), $('t').togglePopover(false), $('t').togglePopover(true), $('t').togglePopover({ force: false })].join()", "false,false,true,false" },
+        { "$('o').addEventListener('beforetoggle', e => e.preventDefault(), { once: true }), $('o').showPopover(), shown()", "" },
+        { "$('m').showPopover(), $('sb').click(), $('m').hidePopover(), shown()", "" },
+        { "error(() => $('out').showPopover()) + error(() => document.createElement('div').showPopover())", "NotSupportedErrorNotSupportedError" },
+        { "error(() => { const e = document.createElement('div'); e.popover = 'auto'; e.showPopover(); })", "InvalidStateError" },
+        { "$('b').popoverTargetAction = 'hide', $('b').click(), shown()", "" },
+        { "$('o').showPopover(), $('o').remove(), shown() + marks()", "m:closed,s:closed,t:closed,d:closed" },
+        { "told(), ['in', 'm', 'out'].forEach(i => ['enter', 'leave'].forEach(t => $(i).addEventListener('mouse' + t, e => events.push(i + ':' + t + ':' + (e.relatedTarget ? e.relatedTarget.id : ''))))),"
+          " move('mouseover', 'in', 'out'), move('mouseout', 'in', 'sb'), move('mouseover', 'sb', 'in'), move('mouseout', 'sb', ''), told()",
+          "m:enter:out,in:enter:out,in:leave:sb,m:leave:" },
+        { "$('d').popover = 'auto', $('d').showPopover(), marks()", "m:closed,s:closed,t:closed,d:popover" },
+        { "host(':host { color: red } :host(.a, :is(.b)):after, .in { top: 1px } /* } */ p { top: 2px } :host p { top: 3px } @media print { :host(:popover-open) { top: 4px } } @keyframes k { to { top: 5px } }')",
+          "<style>:where(x-tip){ color: red }:where(x-tip):where(.a, :is(.b)):after{ top: 1px }@media print{:where(x-tip):where(:popover-open){ top: 4px }}@keyframes k{ to { top: 5px } }</style>" } };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Text;
+
+    LoadPage(Runtime, Context, Page, "https://portal.example/popup", true);
+    Run(Context, "var $ = id => document.getElementById(id), events = [], shown = () => [...document.querySelectorAll(':popover-open')].map(e => e.id).join(' ');"
+                 "var told = () => events.splice(0).join(), check = () => __lntRenderCheck();"
+                 "document.addEventListener('beforetoggle', e => events.push(e.type + ':' + e.target.id + ':' + e.oldState + '>' + e.newState), true);"
+                 "var id = el => /data-lntid=\"(\\d+)\"/.exec(__lntSerialize().split('<').find(t => t.includes('id=\"' + el + '\"')))[1];"
+                 "var press = el => __lntMouse(id(el), [], null, { type: 'mousedown', button: 1, keys: 0, x: 0, y: 0, top: 0 });"
+                 "var move = (type, el, other) => __lntMouse(id(el), [], null, { type, button: 0, keys: 0, x: 0, y: 0, top: 0, related: other && id(other) });"
+                 "var key = code => __lntKey('', [], null, { type: 'keydown', code, keys: 0 });"
+                 "var error = run => { try { run(); return 'none'; } catch (e) { return e.name; } };"
+                 "var marks = () => [...new DOMParser().parseFromString(__lntSerialize(), 'text/html').querySelectorAll('[data-lnt-box]')].map(e => e.id + ':' + e.getAttribute('data-lnt-box')).join();"
+                 "var host = css => { const e = document.createElement('x-tip'), s = document.createElement('style'); document.body.append(e); e.attachShadow({ mode: 'open' }).append(s); s.textContent = css;"
+                 " return /<style>[^]*?<\\/style>/.exec(__lntSerialize())[0]; };");
+    for (size_t Index = 0; Index < sizeof(Steps) / sizeof(Steps[0]); Index++)
+    {
+        Text = Query(Context, Steps[Index].Code);
+        CHECK(strcmp(Text, Steps[Index].Expected) == 0, "popups, %s gave %s", Steps[Index].Code, Text);
+        free(Text);
+    }
+    JS_FreeContext(Context);
+    JS_FreeRuntime(Runtime);
+}
+
+static void
 TestShadowTrees(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] = "<!DOCTYPE html><html><head></head><body><x-card id=\"c\"><b slot=\"t\">Title</b>body <i>one</i></x-card>"
@@ -4447,6 +4510,7 @@ main(int argc, char **argv)
     TestLinkedAnimation(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestAnimationRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestShadowTrees(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestPopovers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDateFormat(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSupportedLocales(Library, LibraryLength, Bootstrap, BootstrapLength);
     free(Library);

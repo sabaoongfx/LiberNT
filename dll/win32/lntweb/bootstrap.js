@@ -3955,6 +3955,149 @@
             define("isSecureContext", pageUrl.protocol === "https:" || /^(localhost|127(\.\d+){3}|\[::1\])$/.test(pageUrl.hostname));
             define("crossOriginIsolated", false);
         };
+        /* https://html.spec.whatwg.org/multipage/popover.html */
+        const installPopovers = (define, add, later, fail, choice) => {
+            const ToggleEvent = class ToggleEvent extends g.Event {
+                #init;
+                constructor(type, init = {}) { super(type, init); this.#init = init; }
+                get oldState() { return String(this.#init.oldState ?? ""); }
+                get newState() { return String(this.#init.newState ?? ""); }
+                get source() { return this.#init.source ?? null; }
+            };
+            define("ToggleEvent", ToggleEvent);
+            handlerAccessors(g.HTMLElement.prototype, ["beforetoggle", "toggle"], null);
+            const tell = (el, type, open, cancelable) => {
+                const event = new ToggleEvent(type, { cancelable, oldState: open ? "closed" : "open", newState: open ? "open" : "closed", source: popoverSources.get(el) });
+                eventState(event).trusted = true;
+                return dispatchIE(el, event);
+            };
+            const holds = (owner, node) => {
+                for (; node; node = shadowHosts.get(node) || node.parentNode)
+                    if (node === owner)
+                        return true;
+                return false;
+            };
+            /* whether a popup stays when something happens at a node: in it, or in a popup that was opened from it */
+            const stays = (el, node) => holds(el, node) || openPopovers.slice(openPopovers.indexOf(el) + 1).some(
+                other => popoverSources.has(other) && holds(other, node) && stays(el, popoverSources.get(other)));
+            const changed = el => {
+                const watch = renderWatch(el.ownerDocument);
+                forget(watch, el);
+                watch.version++;
+            };
+            const focusedBefore = new WeakMap();
+            const usable = (el, shown) => {
+                if (el.popover === null)
+                    fail("The element is not a popover.", "NotSupportedError");
+                if (popoverShown(el) !== shown)
+                    return false;
+                if (!shown && (!el.isConnected || el.localName === "dialog" && el.hasAttribute("open")))
+                    fail("The popover cannot be shown.", "InvalidStateError");
+                return true;
+            };
+            const hide = el => {
+                for (const other of openPopovers.slice(openPopovers.indexOf(el) + 1).reverse())
+                    if (other.popover !== "manual" && stays(el, other.parentNode) || popoverSources.has(other) && other.popover !== "manual" && stays(el, popoverSources.get(other)))
+                        hide(other);
+                if (el.isConnected)
+                    tell(el, "beforetoggle", false, false);
+                const at = openPopovers.indexOf(el), before = focusedBefore.get(el), active = el.ownerDocument.activeElement;
+                if (at < 0)
+                    return;
+                openPopovers.splice(at, 1);
+                focusedBefore.delete(el);
+                changed(el);
+                addTimer(() => tell(el, "toggle", false, false), 0, [], false);
+                if (before && before.isConnected && active && holds(el, active))
+                    before.focus();
+            };
+            const show = (el, source) => {
+                for (const gone of openPopovers.filter(other => !other.isConnected))
+                    openPopovers.splice(openPopovers.indexOf(gone), 1);
+                if (!usable(el, false))
+                    return;
+                if (source)
+                    popoverSources.set(el, source);
+                else
+                    popoverSources.delete(el);
+                if (!tell(el, "beforetoggle", true, true) || !usable(el, false))
+                    return;
+                const kind = el.popover;
+                if (kind !== "manual")
+                    for (const other of [...openPopovers].reverse())
+                        if ((other.popover === "hint" || kind === "auto" && other.popover === "auto") && !stays(other, el) && !(source && stays(other, source)))
+                            hide(other);
+                openPopovers.push(el);
+                changed(el);
+                const active = el.ownerDocument.activeElement, first = el.hasAttribute("autofocus") ? el : el.querySelector("[autofocus]");
+                focusedBefore.set(el, active);
+                if (first)
+                    first.focus();
+                addTimer(() => tell(el, "toggle", true, false), 0, [], false);
+            };
+            const members = {
+                get popover() {
+                    const value = this.getAttribute("popover")?.toLowerCase();
+                    return value === undefined ? null : value === "" || value === "auto" ? "auto" : value === "hint" ? "hint" : "manual";
+                },
+                set popover(value) {
+                    if (value === null || value === undefined)
+                        this.removeAttribute("popover");
+                    else
+                        this.setAttribute("popover", String(value));
+                },
+                showPopover(options) { show(this, options?.source); },
+                hidePopover() { if (usable(this, true)) hide(this); },
+                togglePopover(options) {
+                    const shown = popoverShown(this), wanted = (typeof options === "object" && options ? options.force : options) ?? !shown;
+                    if (shown && !wanted)
+                        hide(this);
+                    else if (!shown && wanted)
+                        show(this, options?.source);
+                    else
+                        usable(this, shown);
+                    return popoverShown(this);
+                }
+            };
+            /* libraries look at the text of the functions to find out whether the browser has a top layer */
+            for (const name of ["showPopover", "hidePopover", "togglePopover"])
+                Object.defineProperty(members[name], "toString", { configurable: true, writable: true, value: () => nativeText(name) });
+            Object.defineProperties(g.HTMLElement.prototype, Object.getOwnPropertyDescriptors(members));
+            const targets = new WeakMap();
+            add("button input", {
+                get popoverTargetElement() {
+                    const id = this.getAttribute("popovertarget");
+                    return id === null ? null : id ? this.ownerDocument.getElementById(id) : targets.get(this) ?? null;
+                },
+                set popoverTargetElement(el) {
+                    if (el)
+                        targets.set(this, el);
+                    if (el)
+                        this.setAttribute("popovertarget", "");
+                    else
+                        this.removeAttribute("popovertarget");
+                }
+            });
+            choice("button input", "popoverTargetAction", ["toggle", "show", "hide"], "toggle");
+            usePopoverButton = button => {
+                const el = /^(button|input)$/.test(button.localName) ? button.popoverTargetElement : null, action = el && button.popoverTargetAction;
+                if (!el || el.popover === null || popoverShown(el) ? action === "show" || !el || el.popover === null : action === "hide")
+                    return;
+                if (popoverShown(el))
+                    hide(el);
+                else
+                    show(el, button);
+            };
+            /* a press outside closes the popups that do not stay by themselves, the Escape key closes the last one */
+            dismissPopovers = node => {
+                const light = openPopovers.filter(el => el.popover !== "manual").reverse();
+                for (const el of node ? light : light.slice(0, 1)) {
+                    const source = popoverSources.get(el);
+                    if (!node || openPopovers.includes(el) && !stays(el, node) && !(source && holds(source, node)))
+                        hide(el);
+                }
+            };
+        };
         const installElementProperties = define => {
             const classOf = tag => {
                 let proto = Object.getPrototypeOf(document.createElement(tag));
@@ -4491,6 +4634,8 @@
                 }
             });
 
+            installPopovers(define, add, later, fail, choice);
+
             /* No sound or video is played: a page gets the answers of a browser that knows none of the formats */
             const sounds = new WeakMap(), sound = el => { if (!sounds.has(el)) sounds.set(el, { muted: el.hasAttribute("muted"), volume: 1, rate: 1, first: 1 }); return sounds.get(el); };
             const noTimes = { length: 0, start() { fail("The index is not in the range.", "IndexSizeError"); }, end() { fail("The index is not in the range.", "IndexSizeError"); } };
@@ -4700,8 +4845,9 @@
                 dir: (el, name) => direction(el) === name.trim().toLowerCase(),
                 state: (el, name) => !!customStates.get(el)?.has(name.trim()),
                 modal: el => modalDialogs.has(el),
-                /* TODO: popovers, the full screen and fields that the user changed */
-                "popover-open": never, fullscreen: never, "-webkit-full-screen": never, "user-valid": never, "user-invalid": never,
+                "popover-open": popoverShown,
+                /* TODO: the full screen and fields that the user changed */
+                fullscreen: never, "-webkit-full-screen": never, "user-valid": never, "user-invalid": never,
                 autofill: never, "-webkit-autofill": never, host: never
             });
         };
@@ -10067,6 +10213,8 @@
             submitForm(form, act);
         else if (form && !act.disabled && kind === "reset")
             resetForm(form);
+        else if (browserPage && (kind === "button" || !form))
+            usePopoverButton(act);
     };
 
     const lntIds = new WeakMap();
@@ -10089,7 +10237,7 @@
     const mouseFields = (type, info, el, related) => {
         const legacy = quirks();
         const button = type === "click" || type === "dblclick" ? 0 : legacy ? info.button : ({ 1: 0, 2: 2, 4: 1 })[info.button] || 0;
-        const out = /out$/.test(type);
+        const out = /(out|leave)$/.test(type);
         return Object.assign(keysOf(info), {
             clientX: info.x, clientY: info.y, x: info.x, y: info.y, offsetX: info.x, offsetY: info.y,
             screenX: info.screenX, screenY: info.screenY, pageX: info.x, pageY: info.y + info.top,
@@ -10117,6 +10265,16 @@
         }
         const related = info.related ? find(info.related) : null;
         const done = dispatchIE(el, ieEvent(info.type, mouseFields(info.type, info, el, related)));
+        if (browserPage && (info.type === "mouseover" || info.type === "mouseout")) {
+            /* the elements that the pointer entered or left: each one is told itself, as these events do not bubble */
+            const enters = info.type === "mouseover", type = enters ? "mouseenter" : "mouseleave", passed = [];
+            for (let node = el; node && node.nodeType === 1 && !(related && node.contains(related)); node = node.parentNode)
+                passed.push(node);
+            for (const node of enters ? passed.reverse() : passed)
+                dispatchIE(node, ieEvent(type, mouseFields(type, info, node, related)));
+        }
+        if (info.type === "mousedown" && openPopovers.length)
+            dismissPopovers(el);
         if (info.type === "mousedown" && info.button === 1 && done && pageFunction(el.closest) &&
             !el.closest("input,select,textarea,button"))
             dispatchIE(el, ieEvent("selectstart", {}));
@@ -10131,6 +10289,8 @@
     g.__lntKey = (id, fields, change, info) => {
         const el = (id && find(id)) || keyTarget();
         const done = !el || dispatchIE(el, ieEvent(info.type, Object.assign(keysOf(info), { keyCode: info.code, which: info.code, charCode: info.type === "keypress" ? info.code : 0 })));
+        if (info.type === "keydown" && done && info.code === 27 && openPopovers.length)
+            dismissPopovers(null);
         if (info.type === "keydown" && !id && done && info.code >= 32 && info.code <= 40)
             N.scrollKey(info.code, info.keys);
         if (!el)
@@ -15450,6 +15610,10 @@
         return el;
     };
     const modalDialogs = new WeakSet(), customStates = new WeakMap();
+    /* the popups of the page that are shown, in the order in which they were opened, and what opened them */
+    const openPopovers = [], popoverSources = new WeakMap();
+    const popoverShown = el => openPopovers.includes(el) && el.isConnected && el.hasAttribute("popover");
+    let dismissPopovers = () => {}, usePopoverButton = () => {};
     /* what the user or a script put into the fields of browser pages */
     const fieldTexts = new WeakMap(), fieldTicks = new WeakMap();
     const foldedAway = el => {
@@ -17822,6 +17986,71 @@
             return tree;
         } }.attachShadow });
     };
+    /* The rules that a shadow tree has for its host, by the text of the style sheet. Those of the page come first, so that
+     * these get no weight. FIXME: ::slotted(), :host-context() and adopted style sheets */
+    const hostSheets = new Map();
+    const styleBlocks = text => {
+        const blocks = [];
+        for (let i = 0, depth = 0, start = 0, open = 0, quote = ""; i < text.length; i++) {
+            const c = text[i];
+            if (c === "\\")
+                i++;
+            else if (quote)
+                quote = c === quote ? "" : quote;
+            else if (c === "\"" || c === "'")
+                quote = c;
+            else if (c === ";" && !depth)
+                start = i + 1;
+            else if (c === "{" && !depth++)
+                open = i;
+            else if (c === "}" && depth && !--depth) {
+                blocks.push([text.slice(start, open).trim(), text.slice(open + 1, i)]);
+                start = i + 1;
+            }
+        }
+        return blocks;
+    };
+    const hostSelector = (selector, name) => {
+        const rest = /^:host(?![\w-])([^]*)$/.exec(selector.trim())?.[1];
+        if (rest === undefined)
+            return null;
+        let end = 0;
+        if (rest[0] === "(")
+            for (let depth = 0; end < rest.length; end++)
+                if (rest[end] === "\\")
+                    end++;
+                else if (rest[end] === "(")
+                    depth++;
+                else if (rest[end] === ")" && !--depth) {
+                    end++;
+                    break;
+                }
+        const after = rest.slice(end);
+        return after && !/^:[^\s>+~]*$/.test(after) ? null : ":where(" + name + ")" + (end ? ":where" + rest.slice(0, end) : "") + after;
+    };
+    const hostRules = (text, name) => styleBlocks(text).map(([prelude, body]) => {
+        if (/^@(media|supports)\b/i.test(prelude)) {
+            const inside = hostRules(body, name);
+            return inside && prelude + "{" + inside + "}";
+        }
+        if (prelude[0] === "@")
+            return /^@keyframes\b/i.test(prelude) ? prelude + "{" + body + "}" : "";
+        const selectors = selectorParts(prelude).map(part => hostSelector(part, name)).filter(Boolean);
+        return selectors.length ? selectors.join() + "{" + body + "}" : "";
+    }).join("");
+    const noteHostRules = node => {
+        let tree = node;
+        while (tree.parentNode)
+            tree = tree.parentNode;
+        const host = shadowHosts.get(tree);
+        if (!host)
+            return;
+        for (const style of node.localName === "style" ? [node] : node.querySelectorAll("style")) {
+            const text = style.textContent, key = host.localName + " " + text;
+            if (!hostSheets.has(key))
+                hostSheets.set(key, text.includes(":host") ? hostRules(text.replace(/\/\*[^]*?\*\//g, ""), host.localName) : "");
+        }
+    };
     /* FIXME: the rules of a tree with its own style sheets would reach the whole page, so its host is drawn without the tree */
     const drawnTree = el => {
         const tree = shadowTrees.get(el);
@@ -17893,6 +18122,10 @@
         if (watch.parts)
             for (const record of records)
                 forgetChanged(watch, record);
+        for (const record of records)
+            for (const node of record.addedNodes)
+                if (node.localName === "style" || node.firstElementChild && node.querySelector("style"))
+                    noteHostRules(node);
         if (watch.names)
             for (const record of records)
                 for (const node of record.type === "childList" ? record.addedNodes : [record.target])
@@ -17959,6 +18192,8 @@
     const drawnBox = el => {
         if (foldedAway(el))
             return "shut";
+        if (rawAttribute(el, "popover") !== null && !(el.localName === "dialog" && el.hasAttribute("open")))
+            return popoverShown(el) ? "popover" : "closed";
         if (el.localName === "dialog")
             return !el.hasAttribute("open") ? "closed" : modalDialogs.has(el) ? "modal" : "open";
         return el.localName === "details" || el.localName === "summary" ? "block" : null;
@@ -18084,7 +18319,8 @@
         return "<!DOCTYPE html>" + write(root);
     };
     const withFonts = html => {
-        const added = drawnFonts();
+        const rules = [...hostSheets.values()].join("").replace(/<\/style/gi, "<\\/style");
+        const added = (rules && "<style>" + rules + "</style>") + drawnFonts();
         return added ? html.replace(/<head\b[^>]*>/i, head => head + added) : html;
     };
     const drawnPage = () => {

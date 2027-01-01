@@ -43,10 +43,25 @@
     "[data-lnt-box=block] { display: block }\n" \
     "[data-lnt-box=open], [data-lnt-box=modal] { display: block; position: absolute; left: 0; right: 0; width: fit-content; height: fit-content; " \
     "margin: auto; border: 3px solid black; padding: 16px; background-color: white; color: black; }\n" \
-    "[data-lnt-box=modal] { position: fixed; top: 0; bottom: 0; z-index: 2147483647; }\n"
+    "[data-lnt-box=modal] { position: fixed; top: 0; bottom: 0; }\n" \
+    "[data-lnt-box=popover] { display: block; position: fixed; left: 0; right: 0; top: 0; bottom: 0; width: fit-content; height: fit-content; " \
+    "margin: auto; border: 3px solid black; padding: 0.25em; overflow: auto; background-color: white; color: black; }\n"
 
 namespace lntweb
 {
+
+/* The state of an element that the page writer has marked, as the name of its pseudo-class */
+inline const char *
+MarkedState(const litehtml::string_map &Attributes)
+{
+    auto Box = Attributes.find("data-lnt-box");
+
+    if (Box != Attributes.end() && Box->second == "popover")
+        return "popover-open";
+    if (Box != Attributes.end() && Box->second == "modal")
+        return "modal";
+    return Attributes.count("data-lnt-target") ? "target" : nullptr;
+}
 
 inline const wchar_t *
 GenericFace(const std::string &Family)

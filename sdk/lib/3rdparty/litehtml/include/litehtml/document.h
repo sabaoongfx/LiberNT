@@ -90,6 +90,8 @@ namespace litehtml
       private:
         std::shared_ptr<element>      m_root;
         std::shared_ptr<render_item>  m_root_render;
+        // Elements whose boxes are children of the root box, while the boxes are made.
+        std::vector<std::shared_ptr<element>> m_top_layer;
         document_container*           m_container;
         // What the elements were created from, see update_from_string().
         struct source_node
@@ -347,6 +349,10 @@ namespace litehtml
         }
         std::shared_ptr<element>       create_element(const char* tag_name, const string_map& attributes);
         std::shared_ptr<element>       root();
+        void add_to_top_layer(const std::shared_ptr<element>& el)
+        {
+            m_top_layer.push_back(el);
+        }
         std::shared_ptr<render_item>   root_render();
         void                           get_fixed_boxes(position::vector& fixed_boxes);
         void                           add_fixed_box(const position& pos);

@@ -146,6 +146,8 @@ namespace litehtml
         virtual bool can_be_focused() const;
         // Returns whether the element is checked (checkbox, radio, selected option).
         virtual bool is_checked() const;
+        // https://drafts.csswg.org/css-position-4/#top-layer: drawn over the page, out of the boxes around it
+        virtual bool is_top_layer() const;
         // Returns whether the element is disabled, including by a disabled ancestor fieldset.
         virtual bool is_disabled() const;
         // Returns whether the element is currently showing its placeholder text.

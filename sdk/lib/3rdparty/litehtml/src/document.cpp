@@ -3068,7 +3068,16 @@ namespace litehtml
             return;
         }
         m_root->clear_renders();
+        m_top_layer.clear();
         m_root_render = m_root->create_render_item(nullptr);
+        // A popup may hold another one, which comes after it.
+        for(std::size_t index = 0; m_root_render && index < m_top_layer.size(); index++)
+        {
+            if(const auto box = element::ptr(m_top_layer[index])->create_render_item(m_root_render))
+            {
+                m_root_render->add_child(box);
+            }
+        }
         fix_tables_layout();
         if(m_root_render)
         {

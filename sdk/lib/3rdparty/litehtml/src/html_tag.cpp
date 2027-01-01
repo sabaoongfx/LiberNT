@@ -1682,6 +1682,12 @@ namespace litehtml
         });
     }
 
+    bool litehtml::html_tag::is_top_layer() const
+    {
+        return std::any_of(m_pseudo_classes.begin(), m_pseudo_classes.end(),
+                           [](string_id cls) { return cls == _popover_open_ || cls == _modal_; });
+    }
+
     bool litehtml::html_tag::set_pseudo_class(string_id cls, bool add)
     {
         bool ret = false;
