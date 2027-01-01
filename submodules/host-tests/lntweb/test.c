@@ -4186,6 +4186,69 @@ TestLinkedAnimation(const char *Library, size_t LibraryLength, const char *Boots
 }
 
 static void
+TestShadowTrees(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] = "<!DOCTYPE html><html><head></head><body><x-card id=\"c\"><b slot=\"t\">Title</b>body <i>one</i></x-card>"
+                               "<p id=\"s\">light</p></body></html>";
+    static const struct
+    {
+        const char *Code;
+        const char *Expected;
+    } Steps[] = {
+        { "", "<b slot=\"t\">Title</b>body <i>one</i>" },
+        { "tree = c.attachShadow({ mode: 'open' }); tree.innerHTML = '<h1><slot name=\"t\">none</slot></h1><p><slot></slot></p><u>u</u>';",
+          "<h1><b slot=\"t\">Title</b></h1><p>body <i>one</i></p><u>u</u>" },
+        { "c.querySelector('i').textContent = 'two';", "<h1><b slot=\"t\">Title</b></h1><p>body <i>two</i></p><u>u</u>" },
+        { "c.querySelector('b').remove();", "<h1>none</h1><p>body <i>two</i></p><u>u</u>" },
+        { "tree.querySelector('u').firstChild.data = 'v';", "<h1>none</h1><p>body <i>two</i></p><u>v</u>" },
+        { "tree.textContent = 'text';", "text" } };
+    static const struct
+    {
+        const char *Code;
+        const char *Expected;
+    } Values[] = {
+        { "tree.textContent", "text" },
+        { "String(document) + ' ' + String(new DOMParser().parseFromString('<a/>', 'text/xml'))", "[object HTMLDocument] [object XMLDocument]" },
+        { "new XMLSerializer().serializeToString(document).includes('light')", "true" },
+        { "time({ numeric: 'auto' }, -2, 'day')", "2 days ago" },
+        { "time({ numeric: 'auto' }, -1, 'day')", "yesterday" },
+        { "time({ numeric: 'auto' }, 1, 'weeks')", "next week" },
+        { "time({}, 1, 'hour')", "in 1 hour" },
+        { "time({}, -1234, 'second')", "1,234 seconds ago" },
+        { "time({ style: 'short' }, -2, 'month')", "2 mo. ago" },
+        { "try { time({}, 1, 'moon') } catch (e) { e.name }", "RangeError" } };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Text;
+
+    LoadPage(Runtime, Context, Page, "https://portal.example/shadow", 1);
+    Run(Context, "var tree, c = document.getElementById('c'); var drawn = function () { var html = __lntSerialize();"
+                 "return html.slice(html.indexOf('>', html.indexOf('<x-card')) + 1, html.indexOf('</x-card>')).replace(/ data-[\\w-]+=\"[^\"]*\"/g, ''); };"
+                 "var time = function (options, value, unit) { return new Intl.RelativeTimeFormat('en', options).format(value, unit); }; __lntRenderCheck();");
+    for (size_t Index = 0; Index < sizeof(Steps) / sizeof(Steps[0]); Index++)
+    {
+        Run(Context, Steps[Index].Code);
+        Text = Query(Context, "String(__lntRenderCheck())");
+        CHECK(!Index || strcmp(Text, "true") == 0, "a changed shadow tree is drawn again, step %d", (int)Index);
+        free(Text);
+        Text = Query(Context, "drawn()");
+        CHECK(strcmp(Text, Steps[Index].Expected) == 0, "the drawn shadow tree, step %d: %s", (int)Index, Text);
+        free(Text);
+    }
+    Run(Context, "document.getElementById('s').attachShadow({ mode: 'open' }).innerHTML = '<style>p { color: red }</style>tree';");
+    Text = Query(Context, "__lntSerialize().includes('>light</p>')");
+    CHECK(strcmp(Text, "true") == 0, "a tree with its own rules is left out: %s", Text);
+    free(Text);
+    for (size_t Index = 0; Index < sizeof(Values) / sizeof(Values[0]); Index++)
+    {
+        Text = Query(Context, Values[Index].Code);
+        CHECK(strcmp(Text, Values[Index].Expected) == 0, "%s: %s", Values[Index].Code, Text);
+        free(Text);
+    }
+    Close(Runtime, Context);
+}
+
+static void
 TestAnimationRules(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] =
@@ -4338,6 +4401,7 @@ main(int argc, char **argv)
     TestRuleClasses(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestLinkedAnimation(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestAnimationRules(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestShadowTrees(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSupportedLocales(Library, LibraryLength, Bootstrap, BootstrapLength);
     free(Library);
     free(Bootstrap);

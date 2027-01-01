@@ -906,6 +906,54 @@
             Collator: class { compare(a, b) { return a < b ? -1 : a > b ? 1 : 0; } },
             PluralRules: class { select(n) { return n === 1 ? "one" : "other"; } },
         };
+        const TIME_UNITS = { second: ["sec.", "s"], minute: ["min.", "min"], hour: ["hr.", "h"], day: ["day", "d"], week: ["wk.", "w"],
+                             month: ["mo.", "mo"], quarter: ["qtr.", "q"], year: ["yr.", "y"] };
+        const TIME_WORDS = { second: { 0: "now" }, minute: { 0: "this minute" }, hour: { 0: "this hour" },
+                             day: { "-1": "yesterday", 0: "today", 1: "tomorrow" } };
+        const relativeOptions = new WeakMap();
+        const relativeOption = (options, name, allowed) => {
+            const value = options[name] === undefined ? allowed[0] : String(options[name]);
+            if (!allowed.includes(value))
+                throw new g.RangeError("Value " + value + " out of range for Intl.RelativeTimeFormat options property " + name);
+            return value;
+        };
+        g.Intl.RelativeTimeFormat = class RelativeTimeFormat {
+            constructor(locales, options) {
+                if (options === null)
+                    throw new g.TypeError("Cannot convert undefined or null to object");
+                options = Object(options ?? {});
+                relativeOptions.set(this, { locale: supportedLocales(locales)[0] ?? "en-US", style: relativeOption(options, "style", ["long", "short", "narrow"]),
+                                            numeric: relativeOption(options, "numeric", ["always", "auto"]), numberingSystem: "latn" });
+            }
+            formatToParts(value, unit) {
+                const options = relativeOptions.get(this);
+                if (!options)
+                    throw new g.TypeError("This is not an Intl.RelativeTimeFormat");
+                const number = Number(value), name = String(unit).replace(/s$/, "");
+                if (!Object.hasOwn(TIME_UNITS, name))
+                    throw new g.RangeError("Invalid unit argument for format() '" + unit + "'");
+                if (!Number.isFinite(number))
+                    throw new g.RangeError("Invalid time value");
+                if (options.numeric === "auto") {
+                    const near = { "-1": "last ", 0: "this ", 1: "next " }[number];
+                    const short = options.style === "long" || name === "day" ? name : TIME_UNITS[name][0];
+                    const word = name in TIME_WORDS ? TIME_WORDS[name][number] : near && near + short;
+                    if (word)
+                        return [{ type: "literal", value: word }];
+                }
+                const past = number < 0 || Object.is(number, -0), size = Math.abs(number), one = size === 1;
+                const [short, narrow] = TIME_UNITS[name];
+                const text = options.style === "narrow" ? narrow
+                    : options.style === "long" || name === "day" ? " " + name + (one ? "" : "s")
+                    : " " + (name === "quarter" && !one ? "qtrs." : short);
+                const parts = String(+size.toFixed(3)).replace(/^\d+/, digits => digits.replace(/\B(?=(\d{3})+$)/g, ",")).split(/([.,])/).map((part, at, all) =>
+                    ({ type: part === "," ? "group" : part === "." ? "decimal" : all[at - 1] === "." ? "fraction" : "integer", value: part, unit: name }));
+                return [...past ? [] : [{ type: "literal", value: "in " }], ...parts, { type: "literal", value: text + (past ? " ago" : "") }];
+            }
+            format(value, unit) { return this.formatToParts(value, unit).map(part => part.value).join(""); }
+            resolvedOptions() { return { ...relativeOptions.get(this) }; }
+            get [Symbol.toStringTag]() { return "Intl.RelativeTimeFormat"; }
+        };
         /* Only English is formatted, so only English is supported */
         const supportedLocales = locales => {
             if (locales === undefined)
@@ -926,7 +974,7 @@
             }
             return found;
         };
-        for (const name of ["Collator", "DateTimeFormat", "NumberFormat", "PluralRules"])
+        for (const name of ["Collator", "DateTimeFormat", "NumberFormat", "PluralRules", "RelativeTimeFormat"])
             Object.defineProperty(g.Intl[name], "supportedLocalesOf", { configurable: true, enumerable: false, writable: true,
                 value: { supportedLocalesOf(locales) { return supportedLocales(locales); } }.supportedLocalesOf });
     }
@@ -2342,12 +2390,26 @@
         const animated = new WeakMap();
         let matchedText = null, matchedRules = null;
         const animationMatcher = () => {
-            const text = activeSheets(document).filter(el => !unloadedSheets.has(el)).map(sheetSource).join("\n");
-            if (text !== matchedText) {
-                matchedText = text;
-                matchedRules = parseAnimations(text.replace(/\/\*[^]*?\*\//g, ""));
+            const texts = activeSheets(document).filter(el => !unloadedSheets.has(el)).map(sheetSource);
+            if (!matchedText || texts.length !== matchedText.length || texts.some((text, at) => text !== matchedText[at])) {
+                matchedText = texts;
+                matchedRules = parseAnimations(texts.map(animationPart).join("\n"));
             }
             return matchedRules;
+        };
+        const animationParts = new Map();
+        const animationPart = text => {
+            let part = animationParts.get(text);
+            if (part === undefined) {
+                part = "";
+                if (/animation|@keyframes/i.test(text)) {
+                    const bare = text.replace(/\/\*[^]*?\*\//g, "");
+                    for (const [all] of bare.matchAll(/@keyframes\s+[\w-]+\s*\{/gi)) part += all + "}\n";
+                    for (const [all, , body] of bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (/animation/i.test(body)) part += all + "\n";
+                }
+                animationParts.set(text, part);
+            }
+            return part;
         };
         const parseAnimations = text => {
             if (!/@keyframes/i.test(text)) return () => null;
@@ -4274,6 +4336,13 @@
                 } }).serializeToString });
             const elementText = document.createElement("a").toString;
             add("a area", { toString() { return writing ? elementText.call(this) : this.href; } });
+            /* a page that compares the document with a string must not pay for its whole text */
+            for (const sample of [document, new g.DOMParser().parseFromString("<a/>", "text/xml")]) {
+                const documentText = sample.toString;
+                Object.defineProperty(Object.getPrototypeOf(sample), "toString", { configurable: true, writable: true, enumerable: false, value: { toString() {
+                    return writing ? documentText.call(this) : this.contentType === "text/html" ? "[object HTMLDocument]" : "[object XMLDocument]";
+                } }.toString });
+            }
             add("a", { get text() { return this.textContent; }, set text(value) { this.textContent = String(value); } });
             texts("a area", "hreflang ping referrerPolicy target download rel");
             texts("area", "alt coords shape");
@@ -6370,7 +6439,8 @@
                     return answers.get(this);
                 } });
 
-            Object.defineProperty(Object.getPrototypeOf(document.createDocumentFragment()), "textContent", { configurable: true, enumerable: true,
+            for (const proto of [document.createDocumentFragment(), document.createElement("div").attachShadow({ mode: "open" })].map(Object.getPrototypeOf))
+              Object.defineProperty(proto, "textContent", { configurable: true, enumerable: true,
                 get() { return [...this.childNodes].filter(n => n.nodeType !== 8 && n.nodeType !== 7).map(n => n.textContent ?? "").join(""); },
                 set(v) {
                     const text = v === null || v === undefined ? "" : String(v);
@@ -9626,6 +9696,7 @@
             } else
                 installDocumentMode();
             installSheetTracking();
+            followShadowTrees();
             N.limitScripts();
             const parserList = [...document.querySelectorAll("script")], afterParse = [];
             let shown = false;
@@ -17582,6 +17653,40 @@
 
     let nextId = 1;
     const renderWatches = new WeakMap();
+    const RENDER_CHANGES = { attributes: true, childList: true, subtree: true, characterData: true };
+    const shadowTrees = new WeakMap(), shadowHosts = new WeakMap();
+    const followShadowTrees = () => {
+        let owner = document.createElement("div");
+        while (owner && !Object.hasOwn(owner, "attachShadow"))
+            owner = Object.getPrototypeOf(owner);
+        if (!owner)
+            return;
+        const attach = owner.attachShadow;
+        Object.defineProperty(owner, "attachShadow", { configurable: true, enumerable: true, writable: true, value: { attachShadow(init) {
+            const tree = attach.call(this, init);
+            shadowTrees.set(this, tree);
+            shadowHosts.set(tree, this);
+            const watch = renderWatch(this.ownerDocument);
+            if (watch.observer)
+                watch.observer.observe(tree, RENDER_CHANGES);
+            forget(watch, this);
+            watch.version++;
+            return tree;
+        } }.attachShadow });
+    };
+    /* FIXME: the rules of a tree with its own style sheets would reach the whole page, so its host is drawn without the tree */
+    const drawnTree = el => {
+        const tree = shadowTrees.get(el);
+        return tree && tree.firstChild && !tree.adoptedStyleSheets?.length && !tree.querySelector("style,link") ? tree : null;
+    };
+    const slotNodes = slot => {
+        let tree = slot;
+        while (tree.parentNode)
+            tree = tree.parentNode;
+        const host = shadowHosts.get(tree), name = slot.getAttribute("name") || "";
+        const nodes = host ? [...host.childNodes].filter(node => node.nodeType === 1 ? (node.getAttribute("slot") || "") === name : node.nodeType === 3 && !name) : [];
+        return nodes.length ? nodes : [...slot.childNodes];
+    };
     /* the rules of a sheet that a script has changed: they are drawn, but are not in the text of the element */
     const installSheetTracking = () => {
         let styleOwner = document.createElement("style");
@@ -17622,7 +17727,7 @@
     };
     /* what is no longer true about the parts of the page that were written before */
     const forget = (watch, node) => {
-        for (; watch.parts && node; node = node.parentNode)
+        for (; watch.parts && node; node = node.parentNode || shadowHosts.get(node))
             watch.parts.delete(node);
     };
     const forgetChanged = (watch, record) => {
@@ -17668,7 +17773,7 @@
             watch = { observer: null, version: 0, seen: {}, fields: null, sheets: null, styleElements: null, styles: null, base: undefined, names: null, parts: null, gone: [], states: new WeakMap(), target: null, images: false, newFrames: true };
             try {
                 watch.observer = new renderObserverClass(records => noteRecords(watch, records));
-                watch.observer.observe(doc, { attributes: true, childList: true, subtree: true, characterData: true });
+                watch.observer.observe(doc, RENDER_CHANGES);
             } catch (e) {
                 watch.observer = null;
             }
@@ -17753,6 +17858,17 @@
         for (const el of watch.fields)
             if (el.localName === "input" && JSON.stringify(drawnField(el)) !== watch.states.get(el))
                 forget(watch, el);
+        /* a part with a slot shows nodes from outside its tree, whose changes do not reach it: only the host keeps it */
+        let slotted = false;
+        const writeNode = node => {
+            if (node.nodeType !== 1)
+                return node.toString();
+            if (node.localName !== "slot")
+                return write(node);
+            const inside = slotNodes(node).map(writeNode).join("");
+            slotted = true;
+            return inside;
+        };
         const write = el => {
             const known = watch.parts.get(el);
             if (known !== undefined)
@@ -17796,9 +17912,14 @@
                 text += el.textContent;
             } else {
                 let content = "";
-                for (; node !== end; node = node[nextNode]) {
+                const tree = drawnTree(el), outside = slotted;
+                if (tree) {
+                    for (const child of tree.childNodes)
+                        content += writeNode(child);
+                    slotted = outside || !!el.querySelector("slot");
+                } else for (; node !== end; node = node[nextNode]) {
                     if (node.nodeType === 1) {
-                        content += name === "template" ? node.outerHTML : write(node);
+                        content += name === "template" ? node.outerHTML : writeNode(node);
                         node = node[lastNode];
                     } else {
                         content += node.toString();
@@ -17808,7 +17929,7 @@
             }
             if (!empty || !VOID_TAG.test(name))
                 text += "</" + name + ">";
-            if (text.length < PART_LIMIT)
+            if (text.length < PART_LIMIT && !slotted)
                 watch.parts.set(el, text);
             return text;
         };
