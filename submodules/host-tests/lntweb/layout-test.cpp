@@ -1581,6 +1581,74 @@ public:
 };
 
 /* Whatever looks different after a change lies in the part of the window that is drawn again */
+/* Writes down the regions that limit each background, without the color of the page */
+class ClipContainer : public TestContainer
+{
+public:
+    std::string Regions;
+
+    void draw_solid_fill(litehtml::uint_ptr, const litehtml::background_layer &, const litehtml::web_color &Color,
+                         const litehtml::clipping *Clip) override
+    {
+        char Text[64];
+
+        snprintf(Text, sizeof(Text), "%s%d:", Regions.empty() ? "" : " ", Color.red);
+        Regions += Text;
+        for (; Clip; Clip = Clip->parent())
+        {
+            const litehtml::position &Box = Clip->pos();
+
+            snprintf(Text, sizeof(Text), "[%d,%d %dx%d", (int)Box.x, (int)Box.y, (int)Box.width, (int)Box.height);
+            Regions += Text;
+            for (const litehtml::pointF &Corner : Clip->polygon())
+            {
+                snprintf(Text, sizeof(Text), " %g,%g", Corner.x, Corner.y);
+                Regions += Text;
+            }
+            Regions += "]";
+        }
+    }
+};
+
+static void
+TestClipPath(void)
+{
+    static const struct
+    {
+        const char *Style;
+        const char *Expected;
+    } Cases[] = {
+        { "", "1: 2:" },
+        { "clip-path: none", "1: 2:" },
+        { "clip-path: polygon(0 50%, 100% 0, 100% 100%)", "1:[0,0 80x40 0,20 80,0 80,40] 2:[0,0 80x40 0,20 80,0 80,40]" },
+        { "clip-path: polygon(10px 1em, calc(100% - 10px) 0, 50% 30px); margin-left: 5px",
+          "1:[15,0 60x30 15,16 75,0 45,30] 2:[15,0 60x30 15,16 75,0 45,30]" },
+        { "clip-path: inset(5px 10% 20px)", "1:[8,5 64x15] 2:[8,5 64x15]" },
+        { "clip-path: inset(50%)", "1:[40,20 0x0] 2:[40,20 0x0]" },
+        { "clip-path: inset(0); overflow: hidden", "1:[0,0 80x40] 2:[0,0 80x40][0,0 80x40]" },
+        { "box-sizing: border-box; border: 4px solid; padding: 6px; clip-path: inset(0)", "1:[0,0 80x40] 2:[0,0 80x40]" },
+        { "clip-path: inset(1px); clip-path: polygon(0 50%, 100%)", "1:[1,1 78x38] 2:[1,1 78x38]" },
+        { "clip-path: circle(5px)", "1: 2:" } };
+
+    for (const auto &Case : Cases)
+    {
+        ClipContainer Container;
+        std::string Html = "<!DOCTYPE html><body style='margin: 0'><div style='width: 80px; height: 40px; background: #010000; " +
+                           std::string(Case.Style) + "'><p style='margin: 0; height: 9px; background: #020000'></p></div>";
+        litehtml::position All(0, 0, 1000, 1000);
+
+        litehtml::document::ptr Document = Load(Container, Html);
+
+        Container.Regions.clear();
+        Document->draw(0, 0, 0, &All);
+        if (Container.Regions != Case.Expected)
+        {
+            printf("%s: limited to %s, expected %s\n", Case.Style, Container.Regions.c_str(), Case.Expected);
+            Failures++;
+        }
+    }
+}
+
 static void
 TestDrawnAgain(void)
 {
@@ -2161,6 +2229,7 @@ main(int argc, char **argv)
     TestGeneratedContent();
     TestGeneratedRules();
     TestLaidOutOnce();
+    TestClipPath();
     TestDrawnAgain();
     TestColumnsAgain();
     TestNestedLayouts();

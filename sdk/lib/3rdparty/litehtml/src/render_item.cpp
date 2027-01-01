@@ -40,6 +40,34 @@ namespace
     }
 } // namespace
 
+// The region that clip-path leaves of an element, whose border box is the reference box.
+static litehtml::clipping make_clip_path(const litehtml::length_vector& shape, const litehtml::position& box,
+                                         const litehtml::clipping* parent, int transform_depth)
+{
+    using namespace litehtml;
+    if(shape.size() % 2)
+    {
+        const pixel_t top = shape[1].calc_percent(box.height), left = shape[4].calc_percent(box.width);
+        const pixel_t width  = std::max(0_px, box.width - left - shape[2].calc_percent(box.width));
+        const pixel_t height = std::max(0_px, box.height - top - shape[3].calc_percent(box.height));
+        return clipping(position(box.x + left, box.y + top, width, height), border_radiuses(), parent, true, true,
+                        transform_depth);
+    }
+    std::vector<pointF> corners;
+    pixel_t             left = 0_px, top = 0_px, right = 0_px, bottom = 0_px;
+    for(size_t index = 0; index < shape.size(); index += 2)
+    {
+        const pixel_t x = box.x + shape[index].calc_percent(box.width);
+        const pixel_t y = box.y + shape[index + 1].calc_percent(box.height);
+        left            = index ? std::min(left, x) : x;
+        right           = index ? std::max(right, x) : x;
+        top             = index ? std::min(top, y) : y;
+        bottom          = index ? std::max(bottom, y) : y;
+        corners.emplace_back(x.value(), y.value());
+    }
+    return clipping(position(left, top, right - left, bottom - top), std::move(corners), parent, transform_depth);
+}
+
 // Draws the element's own boxes and, when it establishes a stacking context, everything it
 // paints as one atomic unit. An element with opacity less than 1 is drawn into an isolated
 // container layer that is composited with that opacity afterwards
@@ -86,6 +114,23 @@ void litehtml::draw_element_layer(const std::shared_ptr<litehtml::render_item>& 
         pos.y                                 += y;
         mask.get_layers(pos, el->src_el().get(), el, layers);
         container->push_mask(hdc, layers);
+    }
+    // FIXME: hit testing does not know the clip path
+    litehtml::clipping   clip_paths[4];
+    const auto&          clip_path = el->src_el()->css().get_clip_path();
+    if(!clip_path.empty() && el->creates_stacking_context())
+    {
+        litehtml::position box  = el->pos();
+        box                    += el->get_paddings();
+        box                    += el->get_borders();
+        box.x                  += x;
+        box.y                  += y;
+        size_t index            = 0;
+        for(auto chain : {&draw_clipping, &cur_clipping, &abs_clipping, &fixed_clipping})
+        {
+            clip_paths[index] = make_clip_path(clip_path, box, *chain, doc->paint_transform_depth());
+            *chain            = &clip_paths[index++];
+        }
     }
     const litehtml::position* draw_clip = transformed ? nullptr : clip;
     if(el->is_visible())
@@ -1879,7 +1924,8 @@ bool litehtml::render_item::creates_stacking_context() const
     }
     // https://drafts.fxtf.org/compositing-1/#mix-blend-mode — a blend mode other than normal
     // creates a stacking context. Table internal boxes are excluded for the same reason as opacity.
-    if(css.get_mix_blend_mode() != mix_blend_mode_normal && supports_atomic_painting(css))
+    // https://drafts.csswg.org/css-masking-1/#the-clip-path — so does a clip path.
+    if((css.get_mix_blend_mode() != mix_blend_mode_normal || !css.get_clip_path().empty()) && supports_atomic_painting(css))
     {
         return true;
     }

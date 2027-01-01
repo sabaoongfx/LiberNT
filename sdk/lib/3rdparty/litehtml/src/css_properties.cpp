@@ -460,6 +460,11 @@ void litehtml::css_properties::compute(const html_tag* el, const document::ptr& 
     {
         doc->cvt_units(length, m_font_metrics, 0_px);
     }
+    m_clip_path = el->get_property<length_vector>(_clip_path_, false, {}, offset(m_clip_path));
+    for(auto& length : m_clip_path)
+    {
+        doc->cvt_units(length, m_font_metrics, 0_px);
+    }
     m_text_shadows = el->get_property<text_shadow_vector>(_text_shadow_, true, {}, offset(m_text_shadows));
     for(auto& ts : m_text_shadows)
     {

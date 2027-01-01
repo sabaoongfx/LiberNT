@@ -312,6 +312,7 @@ namespace litehtml
         void parse_box_shadow(const css_token_vector& tokens, bool important, document_container* container);
         void parse_text_shadow(const css_token_vector& tokens, bool important, document_container* container);
         void parse_transform_origin(const css_token_vector& tokens, bool important);
+        void parse_clip_path(const css_token_vector& tokens, bool important);
 
         bool parse_list_style_image(const css_token& tok, std::string& url);
         void parse_list_style(const css_token_vector& tokens, const std::string& baseurl, bool important);

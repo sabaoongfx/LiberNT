@@ -4,6 +4,7 @@
 #include "borders.h"
 #include "types.h"
 #include <functional>
+#include <vector>
 
 namespace litehtml
 {
@@ -23,6 +24,8 @@ namespace litehtml
         const clipping* m_parent          = nullptr;
         bool            m_clip_x          = true;
         bool            m_clip_y          = true;
+        // The corners of a polygon that replaces the box, which then only bounds it.
+        std::vector<pointF> m_polygon;
 
       public:
         using apply_func_t = std::function<void(const clipping&)>;
@@ -39,6 +42,14 @@ namespace litehtml
         {
         }
 
+        clipping(const position& bounds, std::vector<pointF> polygon, const clipping* parent, int transform_depth) :
+            m_pos(bounds),
+            m_transform_depth(transform_depth),
+            m_parent(parent),
+            m_polygon(std::move(polygon))
+        {
+        }
+
         const position& pos() const noexcept
         {
             return m_pos;
@@ -46,6 +57,10 @@ namespace litehtml
         const border_radiuses& radius() const noexcept
         {
             return m_bdr_radius;
+        }
+        const std::vector<pointF>& polygon() const noexcept
+        {
+            return m_polygon;
         }
         int transform_depth() const noexcept
         {

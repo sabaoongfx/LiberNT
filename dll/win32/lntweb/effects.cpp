@@ -176,7 +176,14 @@ Painter::Clip(const litehtml::clipping *Chain)
         }
         Select((size_t)std::max(Region.transform_depth(), 0));
         plutovg_canvas_new_path(m_Canvas);
-        if (Region.clips_x() && Region.clips_y())
+        if (!Region.polygon().empty())
+        {
+            plutovg_canvas_move_to(m_Canvas, Region.polygon().front().x, Region.polygon().front().y);
+            for (const litehtml::pointF &Corner : Region.polygon())
+                plutovg_canvas_line_to(m_Canvas, Corner.x, Corner.y);
+            plutovg_canvas_close_path(m_Canvas);
+        }
+        else if (Region.clips_x() && Region.clips_y())
             RoundedRect(m_Canvas, Box, Region.radius());
         else
             plutovg_canvas_rect(m_Canvas, Box.x, Box.y, Box.width, Box.height);

@@ -72,6 +72,18 @@ ClipDc(HDC Dc, const Painter &Paint, const litehtml::clipping *Clip)
             Now.bottom = Y + (int)std::ceil(Box.bottom().value());
         }
         IntersectClipRect(Dc, Now.left, Now.top, Now.right, Now.bottom);
+        if (!Region.polygon().empty())
+        {
+            std::vector<POINT> Corners;
+
+            for (const litehtml::pointF &Corner : Region.polygon())
+                Corners.push_back({ X + (LONG)std::lround(Corner.x), Y + (LONG)std::lround(Corner.y) });
+            if (HRGN Shape = CreatePolygonRgn(Corners.data(), (int)Corners.size(), WINDING))
+            {
+                ExtSelectClipRgn(Dc, Shape, RGN_AND);
+                DeleteObject(Shape);
+            }
+        }
     });
 }
 
