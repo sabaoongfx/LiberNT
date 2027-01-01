@@ -90,3 +90,25 @@ images are not in git; make a new system image with `liberntimg`.
 | `act2.py`, `key.py`, `sheet.py` | Mouse and screenshots, keys, montage of screenshots |
 | `slow.py`, `late.py` | Local test servers |
 | `timers.py`, `ms1.py`, `tm.py` | Timers for the freeze, print them, time until a page shows |
+
+## Session of 2027-01-01 (PR #5261, github.com rendering)
+
+- PR #5261 (`browser-simple-web-browser`) is at `e39fccf4730` on the fork. It adds one line to
+  `dll/win32/lntweb/view.cpp`: the branch's litehtml bump changed `get_element_by_point` to seven
+  arguments, and line 529 still used five, so the branch did not compile. The fix passes `X, Y` as the document
+  point, as master's call does. No pinning test yet: the file is Windows-only and the host tests do not build it.
+  The plan is a compile-level check of `view.cpp` before and after the fix, run in the release build.
+- The debug image has no `lntweb.dll` on purpose: `ENABLE_LNTWEB` is on only for the Clang release CI build.
+  The serial log shows `LoadLibraryExW(lntweb.dll)` failing with `c0000135`. The earlier "debug build" comparison
+  was against the plain-text fallback, not the engine.
+- The release ISO artifact from master `aa5ae81` (`LiberNT-release.iso`, kept in scratchpad) renders Google with
+  its styles. github.com fetches (416 KB) and the title changes, but the body keeps the Google page, also after F5.
+  Unconfirmed cause: `LoadView` in `view.cpp` takes the `StartScript` path for pages with scripts, and the new
+  document never lays out. No repro test exists yet. Next: log the stages of `LoadView` and `StartScript`
+  in the release build, then write the failing test for the stage that stops.
+- Build: worktree `~/LiberNT-lntweb` (WSL, detached at `8bfe44e8733` plus the fix), `output-Clang-amd64-release`,
+  configured with the CI release flags and `-DENABLE_LNTWEB=ON`. `ninja -j4` ran out of memory on the 6 GB
+  machine, so use `-j2`. Then it hung in a nested CMake reconfigure of `_wow64_i386`; it was stopped by hand before
+  the reboot. Restart with `ninja -j2 liberntimg` in that folder.
+- `~/LiberNT` in WSL has someone else's uncommitted edits to `base/applications/network/net/cmdStart.c` and
+  `modules/rostests/apitests/net/NetStartCommand.c`. They were left alone. Do not reset that checkout.
