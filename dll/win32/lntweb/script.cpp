@@ -2674,8 +2674,14 @@ Script::Dispatch(const ScriptTask &Task)
         JS_SetPropertyStr(Context, Item, "id", JS_NewStringLen(Context, Field.Id.data(), Field.Id.size()));
         if (Field.IsSelect)
             JS_SetPropertyStr(Context, Item, "index", JS_NewInt32(Context, Field.Index));
-        else
+        else if (Field.HasValue)
             JS_SetPropertyStr(Context, Item, "value", JS_NewStringLen(Context, Field.Value.data(), Field.Value.size()));
+        if (Field.HasSelection)
+        {
+            JS_SetPropertyStr(Context, Item, "start", JS_NewInt32(Context, Field.Start));
+            JS_SetPropertyStr(Context, Item, "end", JS_NewInt32(Context, Field.End));
+            JS_SetPropertyStr(Context, Item, "mark", JS_NewInt32(Context, Field.Mark));
+        }
         JS_SetPropertyUint32(Context, Fields, Index++, Item);
     }
     Arguments[0] = JS_NewStringLen(Context, Task.Id.data(), Task.Id.size());

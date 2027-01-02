@@ -463,11 +463,87 @@ PostMouse(View *Self, const char *Type, const std::string &Id, int X, int Y, int
     PostInput(Self, std::move(Task));
 }
 
+static std::wstring
+WideWindowText(HWND Window)
+{
+    int Length = GetWindowTextLengthW(Window);
+    std::wstring Text(Length > 0 ? Length + 1 : 1, L'\0');
+
+    Length = GetWindowTextW(Window, &Text[0], Length + 1);
+    Text.resize(Length > 0 ? Length : 0);
+    return Text;
+}
+
+static bool
+IsEditField(const Control *Field)
+{
+    std::string Kind = Field->Type();
+
+    return Field->IsField() && Kind != "checkbox" && Kind != "radio" && Kind != "select";
+}
+
+/* Scripts see "\n" at the end of a line, an edit control has "\r\n" there */
+static int
+MoveOffset(const std::wstring &Text, int Offset, bool ToWindow)
+{
+    int Seen = 0, Index = 0;
+
+    for (; Index < (int)Text.size() && (ToWindow ? Seen : Index) < Offset; Index++)
+    {
+        if (Text[Index] != L'\r' || Text[Index + 1] != L'\n')
+            Seen++;
+    }
+    if (ToWindow && Index > 0 && Index < (int)Text.size() && Text[Index] == L'\n' && Text[Index - 1] == L'\r')
+        Index--;
+    return ToWindow ? Index : Seen;
+}
+
+static void
+AddSelection(View *Self, const Control *Field, FieldValue &Value)
+{
+    DWORD Start = 0, End = 0;
+
+    if (!Self->Browser)
+        return;
+    std::wstring Text = WideWindowText(Field->Window);
+    SendMessageW(Field->Window, EM_GETSEL, (WPARAM)&Start, (LPARAM)&End);
+    Value.HasSelection = true;
+    Value.Start = MoveOffset(Text, (int)Start, false);
+    Value.End = MoveOffset(Text, (int)End, false);
+    Value.Mark = Field->SelectionMark;
+}
+
+/* Tells where the cursor of a field is, without its text */
+static void
+AddSelectionOf(View *Self, const std::string &Id, ScriptTask &Task)
+{
+    if (!Self->Browser || Id.empty())
+        return;
+    for (const auto &Field : Self->Controls)
+    {
+        const char *Own = Field->get_attr("data-lntid");
+
+        if (!Own || Id != Own)
+            continue;
+        if (Field->Window && IsEditField(Field.get()))
+        {
+            FieldValue Value;
+
+            Value.Id = Id;
+            Value.HasValue = false;
+            AddSelection(Self, Field.get(), Value);
+            Task.Fields.push_back(std::move(Value));
+        }
+        return;
+    }
+}
+
 static void
 PostKey(View *Self, const char *Type, const std::string &Id, int Code)
 {
     ScriptTask Task = InputTask(Self, ScriptEvent::Key, Type, Id, 0, 0);
     Task.Code = Code;
+    AddSelectionOf(Self, Id, Task);
     PostInput(Self, std::move(Task));
 }
 
@@ -564,6 +640,22 @@ UpdateCaret(Control &Field)
 
 static std::string WindowText(HWND Window);
 
+static std::wstring
+FieldWindowText(View *Self, const std::string &Value)
+{
+    std::wstring Text = Utf8ToWide(Value);
+
+    if (Self->Browser)
+    {
+        for (size_t At = 0; (At = Text.find(L'\n', At)) != std::wstring::npos; At++)
+        {
+            if (!At || Text[At - 1] != L'\r')
+                Text.insert(At++, 1, L'\r');
+        }
+    }
+    return Text;
+}
+
 static void
 UpdateBar(const Control &Field)
 {
@@ -629,7 +721,12 @@ FocusProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD
         if (Outside && Gained)
             PostWindowEvent(Self, "focus");
         if (Id)
-            PostInput(Self, InputTask(Self, ScriptEvent::Window, Gained ? "focus" : "blur", Id, Outside, 0));
+        {
+            ScriptTask Task = InputTask(Self, ScriptEvent::Window, Gained ? "focus" : "blur", Id, Outside, 0);
+
+            AddSelectionOf(Self, Id, Task);
+            PostInput(Self, std::move(Task));
+        }
         if (Outside && !Gained)
             PostWindowEvent(Self, "blur");
     }
@@ -734,7 +831,7 @@ CreateField(View *Self, size_t Index)
     {
         std::string Value;
         Field->get_text(Value);
-        Text = Utf8ToWide(Value);
+        Text = FieldWindowText(Self, Value);
         Class = WC_EDITW;
         Style |= ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN;
         if (Field->css().get_white_space() == litehtml::white_space_nowrap || Field->css().get_white_space() == litehtml::white_space_pre ||
@@ -1187,11 +1284,89 @@ Escape(const std::string &Text)
 static std::string
 WindowText(HWND Window)
 {
-    int Length = GetWindowTextLengthW(Window);
-    std::wstring Text(Length > 0 ? Length + 1 : 1, L'\0');
-    GetWindowTextW(Window, &Text[0], Length + 1);
-    Text.resize(Length > 0 ? Length : 0);
-    return WideToUtf8(Text);
+    return WideToUtf8(WideWindowText(Window));
+}
+
+static std::string
+ScriptText(View *Self, HWND Window)
+{
+    std::string Text = WindowText(Window);
+
+    if (Self->Browser)
+    {
+        for (size_t At = 0; (At = Text.find("\r\n", At)) != std::string::npos; At++)
+            Text.erase(At, 1);
+    }
+    return Text;
+}
+
+/* Replaces only what differs, so that the user can undo it and the text stays where it is scrolled to */
+static void
+SetFieldText(View *Self, HWND Window, const std::string &Value)
+{
+    std::wstring New = FieldWindowText(Self, Value), Old = WideWindowText(Window);
+    size_t First = 0, Last = 0, Shorter = std::min(New.size(), Old.size());
+
+    if (!Self->Browser)
+    {
+        SetWindowTextW(Window, New.c_str());
+        return;
+    }
+    while (First < Shorter && New[First] == Old[First])
+        First++;
+    while (Last < Shorter - First && New[New.size() - 1 - Last] == Old[Old.size() - 1 - Last])
+        Last++;
+    SendMessageW(Window, EM_SETSEL, First, Old.size() - Last);
+    SendMessageW(Window, EM_REPLACESEL, TRUE, (LPARAM)New.substr(First, New.size() - First - Last).c_str());
+    if (WideWindowText(Window) != New)
+        SetWindowTextW(Window, New.c_str());
+}
+
+struct FieldMarks
+{
+    int Start = 0;
+    int End = 0;
+    int Selection = 0;
+    int Focus = 0;
+    int Text = 0;
+};
+
+/* What scripts did with a field: every change has a mark that is higher than all marks before it */
+static FieldMarks
+MarksOf(View *Self, const Control *Field)
+{
+    const char *Value = Self->Browser ? Field->get_attr("data-lnt-selection") : nullptr;
+    FieldMarks Marks;
+
+    if (Value && sscanf(Value, "%d,%d,%d,%d,%d", &Marks.Start, &Marks.End, &Marks.Selection, &Marks.Focus, &Marks.Text) != 5)
+        Marks = FieldMarks();
+    return Marks;
+}
+
+/* Selects in the field and focuses it when a script did so since the last time */
+static void
+FollowSelection(View *Self, Control *Field)
+{
+    FieldMarks Marks = MarksOf(Self, Field);
+
+    if (!Field->Window || !IsEditField(Field))
+        return;
+    if (Marks.Selection > Field->SelectionMark)
+    {
+        std::wstring Text = WideWindowText(Field->Window);
+
+        Field->SelectionMark = Marks.Selection;
+        SendMessageW(Field->Window, EM_SETSEL, MoveOffset(Text, Marks.Start, true), MoveOffset(Text, Marks.End, true));
+        SendMessageW(Field->Window, EM_SCROLLCARET, 0, 0);
+    }
+    if (Marks.Focus > Field->FocusMark)
+    {
+        HWND Now = GetFocus();
+
+        Field->FocusMark = Marks.Focus;
+        if (Now != Field->Window && (Now == Self->Hwnd || IsChild(Self->Hwnd, Now)) && IsWindowEnabled(Field->Window))
+            SetFocus(Field->Window);
+    }
 }
 
 static std::vector<FieldValue>
@@ -1215,7 +1390,9 @@ Snapshot(View *Self)
         }
         else
         {
-            Value.Value = WindowText(Field->Window);
+            Value.Value = ScriptText(Self, Field->Window);
+            if (IsEditField(Field.get()))
+                AddSelection(Self, Field.get(), Value);
             std::deque<std::string> &History = Self->Sent[Value.Id];
             if (History.empty() || History.back() != Value.Value)
             {
@@ -1291,6 +1468,9 @@ Reuse(View *Self, std::vector<std::shared_ptr<Control>> &Old)
         Field->Clipped = Previous->Clipped;
         Field->CutOff = Previous->CutOff;
         Field->CaretHidden = Previous->CaretHidden;
+        Field->SelectionMark = Previous->SelectionMark;
+        Field->FocusMark = Previous->FocusMark;
+        Field->TextMark = Previous->TextMark;
         Previous->Window = nullptr;
         SetWindowLongPtrW(Field->Window, GWLP_ID, (LONG_PTR)(LNTWEB_CONTROL_ID + Index));
         SendMessageW(Field->Window, WM_SETFONT, (WPARAM)Field->css().get_font(), FALSE);
@@ -1326,11 +1506,16 @@ Reuse(View *Self, std::vector<std::shared_ptr<Control>> &Old)
         {
             std::string Value = FieldText(Field);
             const std::deque<std::string> &History = Self->Sent[Id];
-            if (Value != FieldText(Previous.get()) && std::find(History.begin(), History.end(), Value) == History.end() &&
-                WindowText(Field->Window) != Value)
+            int TextMark = MarksOf(Self, Field).Text;
+            bool Changed = TextMark > Field->TextMark || (Value != FieldText(Previous.get()) &&
+                                                          std::find(History.begin(), History.end(), Value) == History.end());
+
+            Field->TextMark = std::max(Field->TextMark, TextMark);
+            if (Changed &&
+                ScriptText(Self, Field->Window) != Value)
             {
                 Self->Updating = true;
-                SetWindowTextW(Field->Window, Utf8ToWide(Value).c_str());
+                SetFieldText(Self, Field->Window, Value);
                 Self->Updating = false;
             }
             SendMessageW(Field->Window, EM_SETREADONLY, Field->get_attr("readonly") != nullptr, 0);
@@ -1683,6 +1868,14 @@ Adopt(View *Self, LoadResult *Result)
     if (!Keep)
         ReportHover(Self, std::string());
     Layout(Self);
+    if (Self->Browser)
+    {
+        /* A focus change may run code that replaces the list */
+        std::vector<std::shared_ptr<Control>> Fields = Self->Controls;
+
+        for (const auto &Field : Fields)
+            FollowSelection(Self, Field.get());
+    }
     HoverAgain(Self);
     RepaintChanged(Self, Before);
 }

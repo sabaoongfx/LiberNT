@@ -294,6 +294,9 @@ public:
     bool Clipped = false;
     bool CutOff = false;
     bool CaretHidden = false;
+    int SelectionMark = 0;
+    int FocusMark = 0;
+    int TextMark = 0;
     COLORREF TextColor = RGB(0, 0, 0);
     COLORREF BackColor = RGB(255, 255, 255);
 };
@@ -384,6 +387,11 @@ struct FieldValue
     bool IsSelect = false;
     std::string Value;
     int Index = -1;
+    bool HasValue = true;
+    bool HasSelection = false;
+    int Start = 0;
+    int End = 0;
+    int Mark = 0;
 };
 
 enum class ScriptEvent

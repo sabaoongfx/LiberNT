@@ -2166,7 +2166,7 @@
                 return tagged(Object.assign({ length: rects.length, item }, rects), "IHTMLRectCollection");
             };
             E.scrollIntoView = function (...how) { scrollToElement(this, how[0]); };
-            let focused = null, focusAway = false;
+            let focused = null, focusAway = false, viewFocus = null;
             const focusEvents = (el, gained, related) => {
                 for (const type of browserPage ? gained ? ["focus", "focusin"] : ["blur", "focusout"]
                                                : gained ? ["focusin", "focus"] : ["focusout", "blur"]) {
@@ -2185,6 +2185,7 @@
                 const last = focused, told = focusAway;
                 focused = null;
                 focusAway = false;
+                forgetFocus(last);
                 if (last && !told)
                     focusEvents(last, false, related);
                 return last;
@@ -2196,6 +2197,8 @@
                 if (focused)
                     return;
                 focused = this;
+                if (browserPage && viewFocus !== this && selectable(this))
+                    markSelection(this, "focus");
                 focusEvents(this, true, last);
             };
             E.blur = function () {
@@ -2203,8 +2206,10 @@
                     leaveFocus(null);
             };
             fieldFocus = (el, gained, away) => {
-                if (focused !== el || (gained ? !focusAway : !away))
-                    return gained ? el.focus() : el.blur();
+                if (focused !== el || (gained ? !focusAway : !away)) {
+                    viewFocus = el;
+                    try { return gained ? el.focus() : el.blur(); } finally { viewFocus = null; }
+                }
                 if (gained !== focusAway)
                     return;
                 focusAway = !gained;
@@ -3920,6 +3925,17 @@
             };
             const read = (name, get, set) => Object.defineProperty(document, name, { configurable: true, enumerable: true, get, set });
             const call = (name, value) => Object.defineProperty(document, name, { configurable: true, writable: true, enumerable: true, value });
+            /* TODO: the other commands, and elements that are editable without being a field */
+            const edits = name => /^(inserttext|delete)$/i.test(name);
+            call("execCommand", function execCommand(name, showUI = false, value = "") {
+                const field = edits(name) && editedField();
+                return !!field && editField(field, String(name).toLowerCase(), String(value));
+            });
+            call("queryCommandSupported", function queryCommandSupported(name) { return edits(name); });
+            call("queryCommandEnabled", function queryCommandEnabled(name) { return edits(name) && !!editedField(); });
+            call("queryCommandState", function queryCommandState() { return false; });
+            call("queryCommandIndeterm", function queryCommandIndeterm() { return false; });
+            call("queryCommandValue", function queryCommandValue() { return ""; });
             for (const [name, select] of [["scripts", "script"], ["images", "img"], ["links", "a[href],area[href]"], ["anchors", "a[name]"],
                                           ["embeds", "embed"], ["plugins", "embed"], ["forms", "form"]])
                 read(name, () => collection(select));
@@ -4213,7 +4229,7 @@
             const TYPES = ["button", "checkbox", "color", "date", "datetime-local", "email", "file", "hidden", "image", "month", "number", "password",
                            "radio", "range", "reset", "search", "submit", "tel", "text", "time", "url", "week"];
             const typeOf = el => { const type = (el.getAttribute("type") || "").toLowerCase(); return TYPES.includes(type) ? type : "text"; };
-            const cursorAtEnd = el => { const range = textSelection(el); range.start = range.end = String(el.value).length; };
+            const cursorAtEnd = el => { const range = textSelection(el); range.start = range.end = String(el.value).length; markSelection(el); markSelection(el, "text"); };
             const numeric = el => /^(number|range)$/.test(typeOf(el)), dated = el => /^(date|month|week|time|datetime-local)$/.test(typeOf(el));
             const day = text => /^\d{4}-\d\d-\d\d$/.test(text) ? Date.parse(text + "T00:00:00Z") : NaN;
             const step = (el, by) => {
@@ -4306,9 +4322,24 @@
                 range.end = selectionBound(el, end);
                 range.start = Math.min(selectionBound(el, start), range.end);
                 range.way = way === "forward" || way === "backward" ? way : "none";
+                markSelection(el);
                 later(el, "select");
             };
-            /* TODO: the selection of the field on the screen */
+            const area = Object.getPrototypeOf(document.createElement("textarea"));
+            let owner = area;
+            while (owner && !Object.hasOwn(owner, "value"))
+                owner = Object.getPrototypeOf(owner);
+            const areaText = owner && Object.getOwnPropertyDescriptor(owner, "value");
+            if (areaText?.get && areaText.set)
+                add("textarea", {
+                    get value() { return areaText.get.call(this); },
+                    set value(value) {
+                        const before = this.value;
+                        areaText.set.call(this, value === null ? "" : String(value).replace(/\r\n?/g, "\n"));
+                        if (this.value !== before)
+                            cursorAtEnd(this);
+                    }
+                });
             add("input textarea", {
                 get selectionStart() { return textual(this) ? selectionBound(this, textSelection(this).start) : null; },
                 set selectionStart(value) { mustBeText(this); select(this, value, Math.max(value, this.selectionEnd), this.selectionDirection); },
@@ -10235,11 +10266,31 @@
     const boxScrolls = new WeakMap();
     let rendered = new Map();
     const find = id => rendered.get(String(id)) || null;
+    /* Sets what the user typed. Scripts like React watch their own "value" of the element for what the page sets. */
+    const setTyped = (el, text) => {
+        let proto = browserPage ? Object.getPrototypeOf(el) : null;
+        while (proto && !Object.prototype.hasOwnProperty.call(proto, "value"))
+            proto = Object.getPrototypeOf(proto);
+        const set = proto && Object.getOwnPropertyDescriptor(proto, "value").set;
+        if (set)
+            set.call(el, text);
+        else
+            el.value = text;
+    };
     const sync = fields => {
         for (const f of fields || []) {
             const el = find(f.id);
             if (!el) continue;
-            if ("value" in f && el.value !== f.value) el.value = f.value;
+            if ("value" in f && el.value !== f.value) {
+                viewTells = true;
+                try { setTyped(el, f.value); } finally { viewTells = false; }
+            }
+            if ("start" in f && selectable(el)) {
+                const range = textSelection(el);
+                /* an older mark: the view has not seen yet what a script selected */
+                if (f.mark >= (range.mark || 0) && (range.start !== f.start || range.end !== f.end))
+                    Object.assign(range, { start: f.start, end: f.end, way: "none" });
+            }
             if ("index" in f && el.localName === "select") {
                 keepDefaults(el);
                 [...el.querySelectorAll("option")].forEach((o, i) => { o.selected = i === f.index; if (i === f.index) o.setAttribute("selected", ""); else o.removeAttribute("selected"); });
@@ -10300,6 +10351,7 @@
         }
     };
     g.__lntKey = (id, fields, change, info) => {
+        sync(fields);
         const el = (id && find(id)) || keyTarget();
         const done = !el || dispatchIE(el, ieEvent(info.type, Object.assign(keysOf(info), { keyCode: info.code, which: info.code, charCode: info.type === "keypress" ? info.code : 0 })));
         if (info.type === "keydown" && done && info.code === 27 && openPopovers.length)
@@ -10316,6 +10368,7 @@
         if (!g.document)
             return;
         if (id && (info.type === "focus" || info.type === "blur")) {
+            sync(fields);
             const el = find(id);
             if (el)
                 fieldFocus(el, info.type === "focus", !!info.x);
@@ -12982,6 +13035,28 @@
             selectionStore.set(control, state = { start: 0, end: 0 });
         return state;
     };
+    let selectionMarks = 0, viewTells = false;
+    /* A script selected text in a field or focused it: the view does the same when it has not seen this mark yet */
+    const markSelection = (control, what = "mark") => {
+        if (!browserPage || viewTells)
+            return;
+        textSelection(control)[what] = ++selectionMarks;
+        const watch = renderWatches.get(document);
+        if (watch)
+            forget(watch, control);
+    };
+    const forgetFocus = control => {
+        const range = control && selectionStore.get(control), watch = range && renderWatches.get(document);
+        if (range?.focus) {
+            range.focus = 0;
+            if (watch)
+                forget(watch, control);
+        }
+    };
+    const drawnSelection = el => {
+        const range = browserPage && selectionStore.get(el);
+        return range && (range.mark || range.focus) ? [range.start, range.end, range.mark || 0, range.focus || 0, range.text || 0].join() : null;
+    };
     const selectable = control => control.localName === "textarea" ||
         (control.localName === "input" && !/^(button|checkbox|file|hidden|image|radio|reset|submit)$/i.test(control.getAttribute("type") || ""));
     const selectionBound = (control, v) => Math.min(Math.max(Math.trunc(Number(v)) || 0, 0), String(control.value ?? "").length);
@@ -13584,6 +13659,31 @@
             return span && span.style ? span.style.backgroundColor || "" : "";
         }
         return commandState(d, key);
+    };
+    const editedField = () => {
+        const el = g.document.activeElement;
+        return el && /^(input|textarea)$/.test(el.localName) && selectable(el) && typeof el.selectionStart === "number" && !el.readOnly && !disabledControl(el) ? el : null;
+    };
+    /* Changes the selected text of a field like a user who types it */
+    const editField = (el, key, data) => {
+        const text = String(el.value), end = el.selectionEnd, removes = key === "delete" || data === "";
+        let start = el.selectionStart;
+        if (key === "delete" && start === end && start > 0)
+            start -= /[\ud800-\udbff][\udc00-\udfff]$/.test(text.slice(0, start)) ? 2 : 1;
+        if (removes && start === end)
+            return false;
+        setTyped(el, text.slice(0, start) + (removes ? "" : data) + text.slice(end));
+        const range = textSelection(el);
+        range.start = range.end = selectionBound(el, start + (removes ? 0 : data.length));
+        markSelection(el);
+        markSelection(el, "text");
+        const event = new g.InputEvent("input", { bubbles: true, composed: true });
+        const more = { inputType: removes ? "deleteContentBackward" : "insertText", data: removes ? null : data };
+        for (const name in more)
+            Object.defineProperty(event, name, { configurable: true, enumerable: true, value: more[name] });
+        eventState(event).trusted = true;
+        dispatchIE(el, event);
+        return true;
     };
     const execCommand = (d, name, v) => {
         const key = commandKey(name), state = docState(d);
@@ -18279,6 +18379,7 @@
             if (el === target)
                 own["data-lnt-target"] = "";
             own["data-lnt-box"] = box;
+            const selection = own["data-lnt-selection"] = name === "input" || name === "textarea" ? drawnSelection(el) : null;
             let field = null;
             if (name === "input") {
                 field = drawnField(el);
@@ -18297,6 +18398,7 @@
                 }
             }
             text = " data-lntid=\"" + id + "\"" + (box === null ? "" : " data-lnt-box=\"" + box + "\"") +
+                   (selection === null ? "" : " data-lnt-selection=\"" + selection + "\"") +
                    (el === target ? " data-lnt-target=\"\"" : "") + text;
             if (field && field[1] !== null)
                 text = " " + (field[0] === "value" ? writtenText(field[1]) : field[0]) + text;
@@ -18365,6 +18467,8 @@
         rendered = new Map();
         for (const el of elements) {
             if (!lntIds.has(el)) lntIds.set(el, String(nextId++));
+            if (browserPage && /^(input|textarea)$/.test(el.localName))
+                stateAttr(el, "data-lnt-selection", drawnSelection(el));
             if (browserPage)
                 stateAttr(el, "data-lnt-box", drawnBox(el));
             if (browserPage && imagesStarted && !imageStates.has(el) && imageElement(el) && rawAttribute(el, "src"))
@@ -18439,10 +18543,10 @@
         let fragment = "";
         try { fragment = pageUrl.hash; } catch (e) {}
         const state = fragment + "" + renderState(document, watch);
-        const last = watch.seen[name];
+        const last = watch.seen[name], marks = name === "render" ? selectionMarks : 0;
         if (note)
-            watch.seen[name] = { version: watch.version, state };
-        return !last || last.version !== watch.version || last.state !== state;
+            watch.seen[name] = { version: watch.version, state, marks };
+        return !last || last.version !== watch.version || last.state !== state || last.marks !== marks;
     };
     g.__lntRenderCheck = () => changedSince("render");
     g.__lntMeasureCheck = () => changedSince("measure");

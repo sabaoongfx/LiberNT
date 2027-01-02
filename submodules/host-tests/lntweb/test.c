@@ -4260,6 +4260,67 @@ TestLinkedAnimation(const char *Library, size_t LibraryLength, const char *Boots
 }
 
 static void
+TestFieldCursor(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] = "<!DOCTYPE html><html><head></head><body><form><textarea id=a>one two</textarea><input id=i value=word>"
+                               "<input id=c type=checkbox><input id=r readonly value=fixed><button id=b type=button>b</button></form></body></html>";
+    static const struct
+    {
+        const char *Code;
+        const char *Expected;
+    } Steps[] = {
+        /* nothing to do for the view before a script selects */
+        { "[mark('a'), mark('i')].join()", "," },
+        /* the cursor of the user reaches the scripts */
+        { "__lntClick(id('b'), [{ id: id('a'), value: 'one two', start: 4, end: 7, mark: 0 }]), [cursor('a'), mark('a')].join()", "4:7," },
+        { "__lntKey(id('a'), [{ id: id('a'), start: 3, end: 3, mark: 0 }], null, { type: 'keydown', code: 65, keys: 0 }), cursor('a') + $('a').value", "3:3one two" },
+        /* a script selects: drawn once more, and an older answer of the view does not undo it */
+        { "__lntRenderCheck(), $('a').setSelectionRange(4, 7), [__lntRenderCheck(), __lntRenderCheck(), part('a', 0, 2)].join()", "true,false,4,7" },
+        { "__lntKey(id('a'), [{ id: id('a'), start: 0, end: 0, mark: 0 }], null, { type: 'keyup', code: 65, keys: 0 }), cursor('a')", "4:7" },
+        { "__lntKey(id('a'), [{ id: id('a'), start: 1, end: 2, mark: +part('a', 2, 3) }], null, { type: 'keyup', code: 65, keys: 0 }), cursor('a')", "1:2" },
+        /* only a focus that a script asks for goes to the view */
+        { "$('a').focus(), +part('a', 3, 4) > 0", "true" },
+        { "$('a').blur(), __lntWindowEvent(id('i'), [{ id: id('i'), start: 2, end: 2, mark: 0 }], null, { type: 'focus', x: 0 }),"
+          " [document.activeElement.id, cursor('i'), mark('i')].join()", "i,2:2," },
+        /* insertText */
+        { "[document.execCommand('insertText', false, 'X'), $('i').value, cursor('i'), told()].join('|')", "true|woXrd|3:3|i:insertText:X" },
+        { "$('a').focus(), $('a').setSelectionRange(4, 7), document.execCommand('insertText', false, '**two**'), [$('a').value, cursor('a'), part('a', 0, 2), told()].join('|')",
+          "one **two**|11:11|11,11|a:insertText:**two**" },
+        { "$('a').setSelectionRange(0, 4), [document.execCommand('delete'), $('a').value, cursor('a'), told()].join('|')", "true|**two**|0:0|a:deleteContentBackward:null" },
+        { "document.execCommand('delete')", "false" },
+        { "$('a').value = 'x\\ud83d\\ude00', document.execCommand('delete'), $('a').value", "x" },
+        { "told(), [document.queryCommandSupported('insertText'), document.queryCommandEnabled('insertText'), document.execCommand('ms-beginUndoUnit')].join()", "true,true,false" },
+        { "$('r').focus(), [document.execCommand('insertText', false, 'X'), $('r').value].join()", "false,fixed" },
+        { "$('b').focus(), [document.execCommand('insertText', false, 'X'), document.queryCommandEnabled('insertText')].join()", "false,false" },
+        /* a script sets the text: the cursor goes to its end, and the view has to take the text */
+        { "$('a').value = 'l1\\r\\nl2', [JSON.stringify($('a').value), cursor('a'), +part('a', 4, 5) > 0].join()", "\"l1\\nl2\",5:5,true" },
+        { "(before => ($('a').value = $('a').value, mark('a') === before))(mark('a'))", "true" },
+        /* typing does not go through a value property that the page put on the element */
+        { "(() => { const i = $('i'), own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value'); let seen = i.value;"
+          " Object.defineProperty(i, 'value', { configurable: true, get() { return own.get.call(this); }, set(v) { seen = v; own.set.call(this, v); } });"
+          " __lntInput(id('i'), [{ id: id('i'), value: 'typed', start: 5, end: 5, mark: 1e6 }], false); return [seen, i.value, cursor('i')].join(); })()",
+          "woXrd,typed,5:5" },
+    };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Text;
+
+    LoadPage(Runtime, Context, Page, "https://portal.example/field", true);
+    Run(Context, "var $ = id => document.getElementById(id), events = [], told = () => events.splice(0).join(), cursor = i => $(i).selectionStart + ':' + $(i).selectionEnd;"
+                 "document.addEventListener('input', e => events.push(e.target.id + ':' + e.inputType + ':' + e.data));"
+                 "var drawn = i => new DOMParser().parseFromString(__lntSerialize(), 'text/html').getElementById(i), id = i => drawn(i).getAttribute('data-lntid');"
+                 "var mark = i => drawn(i).getAttribute('data-lnt-selection'), part = (i, a, b) => mark(i).split(',').slice(a, b).join();");
+    for (size_t Step = 0; Step < sizeof(Steps) / sizeof(Steps[0]); Step++)
+    {
+        Text = Query(Context, Steps[Step].Code);
+        CHECK(strcmp(Text, Steps[Step].Expected) == 0, "field cursor, %s gave %s", Steps[Step].Code, Text);
+        free(Text);
+    }
+    JS_FreeContext(Context);
+    JS_FreeRuntime(Runtime);
+}
+
+static void
 TestPopovers(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] = "<!DOCTYPE html><html><head></head><body><button id=b popovertarget=m>menu</button><p id=out>text</p>"
@@ -4586,6 +4647,7 @@ main(int argc, char **argv)
     TestAnimationRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestShadowTrees(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestPopovers(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestFieldCursor(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDateFormat(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSupportedLocales(Library, LibraryLength, Bootstrap, BootstrapLength);
     free(Library);
