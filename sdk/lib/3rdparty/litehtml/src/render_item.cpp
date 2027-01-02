@@ -41,34 +41,6 @@ namespace
     }
 } // namespace
 
-// The region that clip-path leaves of an element, whose border box is the reference box.
-static litehtml::clipping make_clip_path(const litehtml::length_vector& shape, const litehtml::position& box,
-                                         const litehtml::clipping* parent, int transform_depth)
-{
-    using namespace litehtml;
-    if(shape.size() % 2)
-    {
-        const pixel_t top = shape[1].calc_percent(box.height), left = shape[4].calc_percent(box.width);
-        const pixel_t width  = std::max(0_px, box.width - left - shape[2].calc_percent(box.width));
-        const pixel_t height = std::max(0_px, box.height - top - shape[3].calc_percent(box.height));
-        return clipping(position(box.x + left, box.y + top, width, height), border_radiuses(), parent, true, true,
-                        transform_depth);
-    }
-    std::vector<pointF> corners;
-    pixel_t             left = 0_px, top = 0_px, right = 0_px, bottom = 0_px;
-    for(size_t index = 0; index < shape.size(); index += 2)
-    {
-        const pixel_t x = box.x + shape[index].calc_percent(box.width);
-        const pixel_t y = box.y + shape[index + 1].calc_percent(box.height);
-        left            = index ? std::min(left, x) : x;
-        right           = index ? std::max(right, x) : x;
-        top             = index ? std::min(top, y) : y;
-        bottom          = index ? std::max(bottom, y) : y;
-        corners.emplace_back(x.value(), y.value());
-    }
-    return clipping(position(left, top, right - left, bottom - top), std::move(corners), parent, transform_depth);
-}
-
 // Draws the element's own boxes and, when it establishes a stacking context, everything it
 // paints as one atomic unit. An element with opacity less than 1 is drawn into an isolated
 // container layer that is composited with that opacity afterwards
@@ -116,21 +88,16 @@ void litehtml::draw_element_layer(const std::shared_ptr<litehtml::render_item>& 
         mask.get_layers(pos, el->src_el().get(), el, layers);
         container->push_mask(hdc, layers);
     }
-    // FIXME: hit testing does not know the clip path
-    litehtml::clipping   clip_paths[4];
-    const auto&          clip_path = el->src_el()->css().get_clip_path();
-    if(!clip_path.empty() && el->creates_stacking_context())
+    litehtml::clipping clip_paths[4];
+    if(el->has_clip_path())
     {
-        litehtml::position box  = el->pos();
-        box                    += el->get_paddings();
-        box                    += el->get_borders();
-        box.x                  += x;
-        box.y                  += y;
-        size_t index            = 0;
+        const litehtml::clipping region = el->clip_path_region(x, y, doc->paint_transform_depth());
+        size_t                   index  = 0;
         for(auto chain : {&draw_clipping, &cur_clipping, &abs_clipping, &fixed_clipping})
         {
-            clip_paths[index] = make_clip_path(clip_path, box, *chain, doc->paint_transform_depth());
-            *chain            = &clip_paths[index++];
+            clip_paths[index] = region;
+            clip_paths[index].set_parent(*chain);
+            *chain = &clip_paths[index++];
         }
     }
     const litehtml::position* draw_clip = transformed ? nullptr : clip;
@@ -1930,7 +1897,7 @@ bool litehtml::render_item::creates_stacking_context() const
     // https://drafts.fxtf.org/compositing-1/#mix-blend-mode — a blend mode other than normal
     // creates a stacking context. Table internal boxes are excluded for the same reason as opacity.
     // https://drafts.csswg.org/css-masking-1/#the-clip-path — so does a clip path.
-    if((css.get_mix_blend_mode() != mix_blend_mode_normal || !css.get_clip_path().empty()) && supports_atomic_painting(css))
+    if((css.get_mix_blend_mode() != mix_blend_mode_normal || !css.get_clip_path().is_none()) && supports_atomic_painting(css))
     {
         return true;
     }
@@ -2765,6 +2732,12 @@ std::shared_ptr<litehtml::element> litehtml::render_item::get_element_by_point(
     pixel_t x, pixel_t y, pixel_t client_x, pixel_t client_y, pixel_t doc_x, pixel_t doc_y,
     const std::function<bool(const std::shared_ptr<render_item>&)>& check)
 {
+    // Nothing of the element or of what is in it can be reached where its clip path cuts it off.
+    if(!inside_clip_path(x, y))
+    {
+        return nullptr;
+    }
+
     // A hidden box is never returned itself, but its descendants can restore visibility.
     element::ptr ret;
 
@@ -2869,7 +2842,101 @@ bool litehtml::render_item::is_point_inside(pixel_t x, pixel_t y) const
 
     pos += m_padding;
     pos += m_borders;
-    return pos.is_point_inside(x, y);
+    return pos.is_point_inside(x, y) && inside_clip_path(x, y);
+}
+
+bool litehtml::render_item::has_clip_path() const
+{
+    return !css().get_clip_path().is_none() && creates_stacking_context();
+}
+
+litehtml::clipping litehtml::render_item::clip_path_region(pixel_t x, pixel_t y, int transform_depth) const
+{
+    const clip_shape& shape = css().get_clip_path();
+    position          content = m_pos;
+    bool              has_boxes = false;
+    // An inline element has the box around all of its parts.
+    for_inline_boxes([&](const position& box, bool, bool) {
+        const position part = {m_pos.x + box.x, m_pos.y + box.y, box.width, box.height};
+        if(!has_boxes)
+        {
+            content = part;
+        } else
+        {
+            content.add_bounds(part);
+        }
+        has_boxes = true;
+        return true;
+    });
+    position border_box = content;
+    if(has_boxes)
+    {
+        content -= m_borders;
+        content -= m_padding;
+    } else
+    {
+        border_box += m_padding;
+        border_box += m_borders;
+    }
+    border_radiuses corners;
+    if(shape.type == clip_shape_box)
+    {
+        // Not calc_percents(), which limits each corner to half of the box: resolve() fits them together.
+        const css_border_radius& radius = css().get_borders().radius;
+        corners.top_left_x     = radius.top_left_x.calc_percent(border_box.width);
+        corners.top_left_y     = radius.top_left_y.calc_percent(border_box.height);
+        corners.top_right_x    = radius.top_right_x.calc_percent(border_box.width);
+        corners.top_right_y    = radius.top_right_y.calc_percent(border_box.height);
+        corners.bottom_right_x = radius.bottom_right_x.calc_percent(border_box.width);
+        corners.bottom_right_y = radius.bottom_right_y.calc_percent(border_box.height);
+        corners.bottom_left_x  = radius.bottom_left_x.calc_percent(border_box.width);
+        corners.bottom_left_y  = radius.bottom_left_y.calc_percent(border_box.height);
+    }
+    position reference = border_box;
+    switch(shape.box)
+    {
+    case clip_box_margin:
+        reference += m_margins;
+        // A square corner stays square.
+        for(auto side : {std::make_pair(&corners.top_left_x, m_margins.left), std::make_pair(&corners.top_left_y, m_margins.top),
+                         std::make_pair(&corners.top_right_x, m_margins.right), std::make_pair(&corners.top_right_y, m_margins.top),
+                         std::make_pair(&corners.bottom_right_x, m_margins.right),
+                         std::make_pair(&corners.bottom_right_y, m_margins.bottom),
+                         std::make_pair(&corners.bottom_left_x, m_margins.left),
+                         std::make_pair(&corners.bottom_left_y, m_margins.bottom)})
+        {
+            if(*side.first > 0_px)
+            {
+                *side.first += side.second;
+            }
+        }
+        break;
+    case clip_box_padding:
+        reference -= m_borders;
+        corners   -= m_borders;
+        break;
+    case clip_box_content:
+        reference  = content;
+        corners   -= m_borders;
+        corners   -= m_padding;
+        break;
+    default:
+        break;
+    }
+    reference.x += x;
+    reference.y += y;
+    return shape.resolve(reference, corners, nullptr, transform_depth);
+}
+
+bool litehtml::render_item::inside_clip_path(pixel_t x, pixel_t y) const
+{
+    if(!has_clip_path())
+    {
+        return true;
+    }
+    const clipping region = clip_path_region(0_px, 0_px, 0);
+    return region.pos().is_point_inside(x, y) &&
+           (!region.outline() || region.outline()->contains(static_cast<float>(x.value()), static_cast<float>(y.value())));
 }
 
 bool litehtml::render_item::is_point_visible(pixel_t doc_x, pixel_t doc_y, pixel_t client_x, pixel_t client_y) const

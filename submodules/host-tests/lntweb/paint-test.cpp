@@ -58,6 +58,33 @@ Near(uint32_t One, uint32_t Two, int By = 2)
     return true;
 }
 
+/* A square with a hole, then the same rings where both count */
+static void
+TestOutlineClip()
+{
+    for (bool EvenOdd : { true, false })
+    {
+        Page Page(40, 20);
+        litehtml::clip_outline Outline;
+
+        Outline.rings = { { { 2, 2 }, { 18, 2 }, { 18, 18 }, { 2, 18 } }, { { 6, 6 }, { 14, 6 }, { 14, 14 }, { 6, 14 } } };
+        Outline.even_odd = EvenOdd;
+        litehtml::clipping Region(litehtml::position(2, 2, 16, 16), std::make_shared<const litehtml::clip_outline>(Outline),
+                                  nullptr, 0);
+
+        plutovg_canvas_save(Page.Paint.Canvas());
+        Page.Paint.Clip(&Region);
+        CHECK(plutovg_canvas_get_fill_rule(Page.Paint.Canvas()) == PLUTOVG_FILL_RULE_NON_ZERO);
+        Page.Fill(0, 0, 40, 20, Black);
+        plutovg_canvas_restore(Page.Paint.Canvas());
+        CHECK(Page.At(1, 10) == 0xFFFFFFFF);
+        CHECK(Page.At(3, 10) == 0xFF000000);
+        CHECK(Page.At(10, 10) == (EvenOdd ? 0xFFFFFFFF : 0xFF000000));
+        CHECK(Page.At(16, 10) == 0xFF000000);
+        CHECK(Page.At(19, 10) == 0xFFFFFFFF);
+    }
+}
+
 static void
 TestGroups()
 {
@@ -341,6 +368,7 @@ int
 main()
 {
     TestGroups();
+    TestOutlineClip();
     TestMask();
     TestTransform();
     TestBoxShadow();

@@ -12,6 +12,7 @@
 #include "css_scrollbar.h"
 #include "font_description.h"
 #include "mask.h"
+#include "clip_path.h"
 #include "svg_paint.h"
 #include "types.h"
 
@@ -60,7 +61,7 @@ namespace litehtml
         // 2D CSS transform operations; an empty list is transform:none.
         transform_vector        m_transform;
         length_vector           m_transform_origin;
-        length_vector           m_clip_path;
+        clip_shape              m_clip_path;
         text_shadow_vector      m_text_shadows;
         vertical_align          m_vertical_align = va_baseline;
         // vertical-align: <length-percentage>: the length (predefined otherwise), and how far it
@@ -258,9 +259,7 @@ namespace litehtml
             return m_transform_origin;
         }
 
-        // Empty for none. The x and y of each corner of a polygon(), or the four insets of an inset() after
-        // one length without a meaning, which makes their number odd.
-        const length_vector& get_clip_path() const
+        const clip_shape& get_clip_path() const
         {
             return m_clip_path;
         }

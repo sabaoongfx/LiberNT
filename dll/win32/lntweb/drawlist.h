@@ -109,9 +109,17 @@ public:
             bool Placed = Clip->transform_depth() == 0;
 
             Moved << 'c' << (Placed && IsSquare(Clip->radius()) ? Limit(Hole, 1) : Hole) << Clip->radius()
-                  << Clip->transform_depth() << Clip->clips_x() << Clip->clips_y() << Clip->polygon().size();
-            for (const litehtml::pointF &Corner : Clip->polygon())
-                Moved << Corner;
+                  << Clip->transform_depth() << Clip->clips_x() << Clip->clips_y() << (Clip->outline() != nullptr);
+            if (const litehtml::clip_outline *Outline = Clip->outline())
+            {
+                Moved << Outline->even_odd << Outline->rings.size();
+                for (const std::vector<litehtml::pointF> &Ring : Outline->rings)
+                {
+                    Moved << Ring.size();
+                    for (const litehtml::pointF &Corner : Ring)
+                        Moved << Corner;
+                }
+            }
             if (Placed && Clip->clips_x())
             {
                 Area.Left = std::max(Area.Left, Hole.x.value() - 1);

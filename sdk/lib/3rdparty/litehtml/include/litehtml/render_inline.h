@@ -86,7 +86,7 @@ namespace litehtml
             {
                 if(box.is_point_inside(x, y))
                 {
-                    return true;
+                    return inside_clip_path(x, y);
                 }
             }
             return false;

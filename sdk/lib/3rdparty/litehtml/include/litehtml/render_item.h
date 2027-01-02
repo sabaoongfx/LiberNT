@@ -1156,6 +1156,10 @@ namespace litehtml
             pixel_t x, pixel_t y, pixel_t client_x, pixel_t client_y, pixel_t doc_x, pixel_t doc_y,
             const std::function<bool(const std::shared_ptr<render_item>&)>& check);
         virtual bool is_point_inside(pixel_t x, pixel_t y) const;
+        bool         has_clip_path() const;
+        // The region that clip-path leaves, for an element whose parent's content starts at x and y.
+        clipping clip_path_region(pixel_t x, pixel_t y, int transform_depth) const;
+        bool     inside_clip_path(pixel_t x, pixel_t y) const;
         // Whether the point, given in document coordinates (client_x/client_y are viewport
         // coordinates used inside position:fixed subtrees), is inside every overflow clip that
         // applies to this element. Absolutely positioned elements are not clipped by static

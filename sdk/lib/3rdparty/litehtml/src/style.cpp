@@ -424,7 +424,7 @@ namespace litehtml
             // Note: decl.value is already componentized, see consume_qualified_rule and consume_style_block_contents.
             // Note: decl.value may be empty.
             std::string     name = decl.name.substr(0, 2) == "--" ? decl.name : lowcase(decl.name);
-            if(name.compare(0, 12, "-webkit-mask") == 0)
+            if(name.compare(0, 12, "-webkit-mask") == 0 || name == "-webkit-clip-path")
             {
                 name.erase(0, 8);
             }
@@ -2394,57 +2394,14 @@ namespace litehtml
     }
 
     // https://drafts.csswg.org/css-masking-1/#the-clip-path
-    // FIXME: circle(), ellipse(), path(), rounded insets, fill rules, reference boxes and url() are not supported
+    // FIXME: url() is not supported
     void style::parse_clip_path(const css_token_vector& tokens, bool important)
     {
-        if(tokens.size() != 1)
+        clip_shape shape;
+        if((tokens.size() == 1 && is_one_of(tokens[0].ident(), "none", "initial", "unset")) || shape.parse(tokens))
         {
-            return;
+            add_parsed_property(_clip_path_, property_value(shape, important));
         }
-        length_vector shape;
-        if(!is_one_of(tokens[0].ident(), "none", "initial", "unset"))
-        {
-            if(tokens[0].type != CV_FUNCTION)
-            {
-                return;
-            }
-            const auto  name = lowcase(tokens[0].name());
-            const auto& args = tokens[0].value;
-            if(name == "polygon")
-            {
-                for(const auto& corner : parse_comma_separated_list(args))
-                {
-                    css_length x, y;
-                    if(corner.size() != 2 || !x.from_token(corner[0], f_length_percentage) ||
-                       !y.from_token(corner[1], f_length_percentage))
-                    {
-                        return;
-                    }
-                    shape.push_back(x);
-                    shape.push_back(y);
-                }
-            } else if(name == "inset" && !args.empty() && args.size() <= 4)
-            {
-                length_vector sides;
-                for(const auto& arg : args)
-                {
-                    css_length side;
-                    if(!side.from_token(arg, f_length_percentage))
-                    {
-                        return;
-                    }
-                    sides.push_back(side);
-                }
-                const auto& top   = sides[0];
-                const auto& right = sides.size() > 1 ? sides[1] : top;
-                shape = {css_length(0), top, right, sides.size() > 2 ? sides[2] : top, sides.size() > 3 ? sides[3] : right};
-            }
-            if(shape.empty())
-            {
-                return;
-            }
-        }
-        add_parsed_property(_clip_path_, property_value(shape, important));
     }
 
     void style::parse_transform_origin(const css_token_vector& tokens, bool important)

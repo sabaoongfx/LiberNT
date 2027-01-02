@@ -4,10 +4,20 @@
 #include "borders.h"
 #include "types.h"
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace litehtml
 {
+
+    // Closed rings of straight lines; curves are already divided into short ones.
+    struct clip_outline
+    {
+        std::vector<std::vector<pointF>> rings;
+        bool                             even_odd = false;
+
+        bool contains(float x, float y) const;
+    };
 
     // A non-owning, one-way linked list of clipping regions. Every node describes one clipped area in
     // document coordinates (the parameters document_container used to receive through set_clip) and
@@ -24,8 +34,8 @@ namespace litehtml
         const clipping* m_parent          = nullptr;
         bool            m_clip_x          = true;
         bool            m_clip_y          = true;
-        // The corners of a polygon that replaces the box, which then only bounds it.
-        std::vector<pointF> m_polygon;
+        // A shape that replaces the box, which then only bounds it.
+        std::shared_ptr<const clip_outline> m_outline;
 
       public:
         using apply_func_t = std::function<void(const clipping&)>;
@@ -42,11 +52,12 @@ namespace litehtml
         {
         }
 
-        clipping(const position& bounds, std::vector<pointF> polygon, const clipping* parent, int transform_depth) :
+        clipping(const position& bounds, std::shared_ptr<const clip_outline> outline, const clipping* parent,
+                 int transform_depth) :
             m_pos(bounds),
             m_transform_depth(transform_depth),
             m_parent(parent),
-            m_polygon(std::move(polygon))
+            m_outline(std::move(outline))
         {
         }
 
@@ -58,9 +69,14 @@ namespace litehtml
         {
             return m_bdr_radius;
         }
-        const std::vector<pointF>& polygon() const noexcept
+        // nullptr for a box
+        const clip_outline* outline() const noexcept
         {
-            return m_polygon;
+            return m_outline.get();
+        }
+        void set_parent(const clipping* parent) noexcept
+        {
+            m_parent = parent;
         }
         int transform_depth() const noexcept
         {

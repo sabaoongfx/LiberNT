@@ -75,6 +75,7 @@ list(APPEND LITEHTML_SOURCE
     src/utf8_strings.cpp
     src/web_color.cpp
     src/svg_paint.cpp
+    src/clip_path.cpp
     src/num_cvt.cpp
     src/strtod.cpp
     src/string_id.cpp

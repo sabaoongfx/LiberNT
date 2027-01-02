@@ -176,18 +176,24 @@ Painter::Clip(const litehtml::clipping *Chain)
         }
         Select((size_t)std::max(Region.transform_depth(), 0));
         plutovg_canvas_new_path(m_Canvas);
-        if (!Region.polygon().empty())
+        if (const litehtml::clip_outline *Outline = Region.outline())
         {
-            plutovg_canvas_move_to(m_Canvas, Region.polygon().front().x, Region.polygon().front().y);
-            for (const litehtml::pointF &Corner : Region.polygon())
-                plutovg_canvas_line_to(m_Canvas, Corner.x, Corner.y);
-            plutovg_canvas_close_path(m_Canvas);
+            for (const std::vector<litehtml::pointF> &Ring : Outline->rings)
+            {
+                plutovg_canvas_move_to(m_Canvas, Ring.front().x, Ring.front().y);
+                for (const litehtml::pointF &Corner : Ring)
+                    plutovg_canvas_line_to(m_Canvas, Corner.x, Corner.y);
+                plutovg_canvas_close_path(m_Canvas);
+            }
+            if (Outline->even_odd)
+                plutovg_canvas_set_fill_rule(m_Canvas, PLUTOVG_FILL_RULE_EVEN_ODD);
         }
         else if (Region.clips_x() && Region.clips_y())
             RoundedRect(m_Canvas, Box, Region.radius());
         else
             plutovg_canvas_rect(m_Canvas, Box.x, Box.y, Box.width, Box.height);
         plutovg_canvas_clip(m_Canvas);
+        plutovg_canvas_set_fill_rule(m_Canvas, PLUTOVG_FILL_RULE_NON_ZERO);
     });
     Select(m_Transforms.size() - 1);
 }

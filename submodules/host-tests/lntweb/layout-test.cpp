@@ -1600,10 +1600,14 @@ public:
 
             snprintf(Text, sizeof(Text), "[%d,%d %dx%d", (int)Box.x, (int)Box.y, (int)Box.width, (int)Box.height);
             Regions += Text;
-            for (const litehtml::pointF &Corner : Clip->polygon())
+            if (const litehtml::clip_outline *Outline = Clip->outline())
             {
-                snprintf(Text, sizeof(Text), " %g,%g", Corner.x, Corner.y);
-                Regions += Text;
+                for (const auto &Ring : Outline->rings)
+                    for (const litehtml::pointF &Corner : Ring)
+                    {
+                        snprintf(Text, sizeof(Text), " %g,%g", Corner.x, Corner.y);
+                        Regions += Text;
+                    }
             }
             Regions += "]";
         }
@@ -1628,7 +1632,7 @@ TestClipPath(void)
         { "clip-path: inset(0); overflow: hidden", "1:[0,0 80x40] 2:[0,0 80x40][0,0 80x40]" },
         { "box-sizing: border-box; border: 4px solid; padding: 6px; clip-path: inset(0)", "1:[0,0 80x40] 2:[0,0 80x40]" },
         { "clip-path: inset(1px); clip-path: polygon(0 50%, 100%)", "1:[1,1 78x38] 2:[1,1 78x38]" },
-        { "clip-path: circle(5px)", "1: 2:" } };
+        { "clip-path: circle(0)", "1:[40,20 0x0] 2:[40,20 0x0]" } };
 
     for (const auto &Case : Cases)
     {
@@ -1644,6 +1648,150 @@ TestClipPath(void)
         if (Container.Regions != Case.Expected)
         {
             printf("%s: limited to %s, expected %s\n", Case.Style, Container.Regions.c_str(), Case.Expected);
+            Failures++;
+        }
+    }
+}
+
+/* Where the mouse reaches a box with a clip path and its larger content: a row of bits for every 5 pixels.
+   The expected values are those of document.elementFromPoint in Chromium 159, except for the box with round
+   corners, where that is not exact and they come from the picture. */
+static void
+TestClipShapes(void)
+{
+    static const struct
+    {
+        const char *Style;
+        const char *Expected;
+    } Cases[] = {
+        { "clip-path: none",
+          "0 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff" },
+        { "clip-path: polygon(0 50%, 100% 0, 100% 100%)",
+          "0 70 7f0 7ff0 7fff0 1fff0 1ff0 1f0 10 0 0 0 0 0" },
+        { "clip-path: polygon(50% 0, 80% 100%, 0 35%, 100% 35%, 20% 100%)",
+          "0 0 1800 3c00 3ffc0 7e00 7e00 c300 10080 0 0 0 0 0" },
+        { "clip-path: polygon(evenodd, 50% 0, 80% 100%, 0 35%, 100% 35%, 20% 100%)",
+          "0 0 1800 3c00 3c3c0 0 6600 c300 10080 0 0 0 0 0" },
+        { "clip-path: circle()",
+          "0 3c00 7e00 ff00 ff00 ff00 ff00 7e00 3c00 0 0 0 0 0" },
+        { "clip-path: circle(16px)",
+          "0 0 3c00 7e00 7e00 7e00 7e00 3c00 0 0 0 0 0 0" },
+        { "clip-path: circle(50% at 25% 75%)",
+          "0 7e000 1ff800 1ff800 3ffc00 3ffc00 3ffc00 3ffc00 3ffc00 3ffc00 1ff800 ff000 7e000 0" },
+        { "clip-path: circle(farthest-side at 20px 10px)",
+          "0 fffff0 fffff0 fffff0 fffff0 fffff0 ffffe0 ffffe0 ffffe0 ffffc0 ffff80 ffff00 7ffe00 1ff800" },
+        { "clip-path: circle(closest-side at right 30px bottom 15px)",
+          "0 0 0 f00 1f80 1f80 1f80 f00 600 0 0 0 0 0" },
+        { "clip-path: circle(20px at top)",
+          "0 ff00 ff00 7e00 3c00 0 0 0 0 0 0 0 0 0" },
+        { "clip-path: circle(20px at bottom right)",
+          "0 0 0 0 0 3c 7e ff ff ff ff 7e 3c 0" },
+        { "clip-path: ellipse()",
+          "0 1ff80 7ffe0 ffff0 ffff0 ffff0 7ffe0 3ffc0 7e00 0 0 0 0 0" },
+        { "clip-path: ellipse(30px 25%)",
+          "0 0 0 1ff80 3ffc0 3ffc0 7e00 0 0 0 0 0 0 0" },
+        { "clip-path: ellipse(closest-side farthest-side at 30% 40%)",
+          "0 7f800 ff800 ffc00 ffc00 ff800 7f800 3f000 1c000 0 0 0 0 0" },
+        { "clip-path: inset(5px 10% 20px round 9px)",
+          "0 0 3ffc0 3ffc0 3ffc0 0 0 0 0 0 0 0 0 0" },
+        { "clip-path: inset(0 round 40px 10px / 20px)",
+          "0 1ffe0 7fff0 ffff0 ffff0 ffff0 fffe0 7ffc0 7fe00 0 0 0 0 0" },
+        { "clip-path: inset(-10px -15px round 100px 0)",
+          "0 7fffe ffffc 1ffffc 1ffffc 3ffff8 3ffff0 7fffe0 7fffc0 7fff00 7ffc00 0 0 0" },
+        { "clip-path: rect(5px 60px auto 12px round 8px)",
+          "0 0 1ff00 3ff00 3ff00 3ff00 3ff00 3ff00 1fe00 0 0 0 0 0" },
+        { "clip-path: xywh(10px 20% 60% 30px round 50%)",
+          "0 0 7000 1fe00 3ff00 3ff00 3fe00 1fe00 0 0 0 0 0 0" },
+        { "clip-path: path(\"M10 10 h50 v20 h-50 z m10 5 v10 h30 v-10 z\")",
+          "0 0 0 3ff00 30300 30300 3ff00 0 0 0 0 0 0 0" },
+        { "clip-path: path(evenodd, \"M10 10H60V35H10Z M20 15V30H50V15Z\")",
+          "0 0 0 3ff00 30300 30300 30300 3ff00 0 0 0 0 0 0" },
+        { "clip-path: path(\"M0 20 C0 -10 80 -10 80 20 S 0 60 0 20 Z\")",
+          "0 3ffc0 7ffe0 ffff0 ffff0 ffff0 ffff0 7ffe0 3ff80 fe00 0 0 0 0" },
+        { "clip-path: path(\"M0,40 Q20,-30 40,20 T80,0 V40z\")",
+          "0 1c000 3e010 3e010 7f010 7f030 7f830 ff870 ffcf0 0 0 0 0 0" },
+        { "clip-path: path(\"M10 30 A30 15 20 1 1 70 30 L40 38 Z\")",
+          "0 0 0 3f800 7fe00 7ff80 3ffc0 7e00 0 0 0 0 0 0" },
+        { "clip-path: path(\"M10 30 a30 15 20 0 0 60 0 L40 2 Z\")",
+          "0 0 1800 3c00 ff00 1ff80 3ffc0 1ffc0 ffe0 7fc0 f80 0 0 0" },
+        { "clip-path: path(\"m40 0a20 20 0 0140 20 20 20 0 01-40 20z\")",
+          "0 ff0 ff0 ff0 ff0 ff0 ff0 ff0 ff0 ff0 7e0 0 0 0" },
+        { "clip-path: path(\"M5 5L75 5 40 38\")",
+          "0 0 3ffc0 1ff80 ff00 7e00 3c00 1800 0 0 0 0 0 0" },
+        { "clip-path: shape(from 10% 0, line to 100% 20px, curve to 20px 100% with 90px 50px / 30px 10px, close)",
+          "0 30000 3f000 3fe00 1ffe0 1fff0 1e7f0 8000 0 0 0 0 0 0" },
+        { "clip-path: shape(evenodd from 0 0, hline to 100%, vline by 30px, line by -50% 10px, smooth to 0 20px with 10px 40px, close)",
+          "0 ffff0 ffff0 ffff0 ffff0 ffff0 7fff0 1ff80 3800 0 0 0 0 0" },
+        { "clip-path: shape(from 10px 20px, arc to 70px 20px of 30px 15px cw large, line to 50% 100%)",
+          "0 0 ff00 1ff80 3ffc0 1ff80 7e00 3c00 0 0 0 0 0 0" },
+        { "clip-path: shape(from 10px 20px, arc by 60px 0 of 35px, move to 20px 25px, hline by 40px, vline to 100%, close)",
+          "0 0 0 0 0 3ffc0 1c080 7900 100 0 0 0 0 0" },
+        { "clip-path: circle(20px) border-box; padding: 10px; border: 5px solid",
+          "0 0 0 0 0 0 780 fc0 1fe0 1fe0 1fe0 1fe0 fc0 780" },
+        { "clip-path: padding-box inset(0); padding: 10px 4px; border: 10px solid",
+          "0 0 0 0 0 3ffff 3ffff 3ffff 3ffff 3ffff 3ffff 3ffff 3ffff 3ffff" },
+        { "clip-path: content-box; padding: 10px; border: 5px solid",
+          "0 0 0 0 0 0 1fffe 1fffe 1fffe 1fffe 1fffe 1fffe 1fffe 1fffe" },
+        { "clip-path: margin-box; margin: 10px",
+          "0 0 0 fffff fffff fffff fffff fffff fffff fffff fffff fffff fffff 0" },
+        { "clip-path: border-box; border-radius: 30px 8px",
+          "0 1fff0 3fff0 7fff0 ffff0 fffe0 fffe0 fffc0 7ff00 0 0 0 0 0" },
+        { "clip-path: padding-box; border-radius: 30px; border: 10px solid",
+          "0 0 0 0 0 fff0 1fff8 3fffc 3fffc 3fffc 3fffc 1fff8 fff0 0" },
+        { "clip-path: circle(0)",
+          "0 0 0 0 0 0 0 0 0 0 0 0 0 0" },
+        { "clip-path: circle(-5px)",
+          "0 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff" },
+        { "clip-path: polygon(0 0, 10px)",
+          "0 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff" },
+        { "clip-path: path(\"L 10 10\")",
+          "0 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff" },
+        { "clip-path: path(\"M 10 10 L 20,\")",
+          "0 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff" },
+        { "clip-path: ellipse(10px)",
+          "0 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff" },
+        { "clip-path: inset(1px round)",
+          "0 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff" },
+        { "clip-path: circle(10px) circle(20px)",
+          "0 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff" },
+        { "clip-path: circle(5px at left 10px)",
+          "0 0 180000 180000 0 0 0 0 0 0 0 0 0 0" },
+        { "-webkit-clip-path: circle(15px)",
+          "0 0 3c00 7e00 7e00 7e00 3c00 1800 0 0 0 0 0 0" },
+        { "display: inline-block; clip-path: circle(15px)",
+          "0 0 0 0 1800 3c00 7e00 7e00 7e00 3c00 0 0 0 0" },
+        { "position: relative; clip-path: ellipse(20px 20px at 0 0)",
+          "0 ff0000 ff0000 7e0000 3c0000 0 0 0 0 0 0 0 0 0" } };
+
+    for (const auto &Case : Cases)
+    {
+        TestContainer Container;
+        std::string Html = "<!DOCTYPE html><body style='margin: 0; padding: 15px 20px; display: flow-root'>"
+                           "<div id='a' style='width: 80px; height: 40px; " + std::string(Case.Style) +
+                           "'><p style='margin: -12px 0 0 -18px; width: 200px; height: 100px'></p></div>";
+        litehtml::document::ptr Document = Load(Container, Html);
+        std::string Found;
+
+        for (int Row = 0; Row < 14; Row++)
+        {
+            unsigned Bits = 0;
+            char Text[16];
+
+            for (int Column = 0; Column < 24; Column++)
+            {
+                /* Between the pixels, so that no point lies on an edge */
+                float X = Column * 5 + 2.5f, Y = Row * 5 + 1.5f;
+                litehtml::element::ptr Hit = Document->root_render()->get_element_by_point(X, Y, X, Y, X, Y, nullptr);
+                const char *Tag = Hit ? Hit->get_tagName() : "";
+
+                Bits = Bits * 2 + (!strcmp(Tag, "div") || !strcmp(Tag, "p"));
+            }
+            snprintf(Text, sizeof(Text), "%s%x", Row ? " " : "", Bits);
+            Found += Text;
+        }
+        if (Found != Case.Expected)
+        {
+            printf("%s: reached at\n  %s, expected\n  %s\n", Case.Style, Found.c_str(), Case.Expected);
             Failures++;
         }
     }
@@ -2394,6 +2542,7 @@ main(int argc, char **argv)
     TestGeneratedRules();
     TestLaidOutOnce();
     TestClipPath();
+    TestClipShapes();
     TestTopLayer();
     TestTooltip();
     TestHeldAnimations();

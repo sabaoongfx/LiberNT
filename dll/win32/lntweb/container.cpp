@@ -73,13 +73,24 @@ ClipDc(HDC Dc, const Painter &Paint, const litehtml::clipping *Clip)
             Now.bottom = Y + (int)std::ceil(Box.bottom().value());
         }
         IntersectClipRect(Dc, Now.left, Now.top, Now.right, Now.bottom);
-        if (!Region.polygon().empty())
+        if (const litehtml::clip_outline *Outline = Region.outline())
         {
             std::vector<POINT> Corners;
+            std::vector<INT> Counts;
 
-            for (const litehtml::pointF &Corner : Region.polygon())
-                Corners.push_back({ X + (LONG)std::lround(Corner.x), Y + (LONG)std::lround(Corner.y) });
-            if (HRGN Shape = CreatePolygonRgn(Corners.data(), (int)Corners.size(), WINDING))
+            for (const std::vector<litehtml::pointF> &Ring : Outline->rings)
+            {
+                if (Ring.size() < 3)
+                    continue;
+                for (const litehtml::pointF &Corner : Ring)
+                    Corners.push_back({ X + (LONG)std::lround(Corner.x), Y + (LONG)std::lround(Corner.y) });
+                Counts.push_back((INT)Ring.size());
+            }
+            HRGN Shape = Counts.empty() ? CreateRectRgn(0, 0, 0, 0)
+                                        : CreatePolyPolygonRgn(Corners.data(), Counts.data(), (int)Counts.size(),
+                                                               Outline->even_odd ? ALTERNATE : WINDING);
+
+            if (Shape)
             {
                 ExtSelectClipRgn(Dc, Shape, RGN_AND);
                 DeleteObject(Shape);
