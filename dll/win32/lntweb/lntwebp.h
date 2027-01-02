@@ -56,7 +56,7 @@ std::string ResolveUrl(const std::string &Reference, const std::string &Base);
 class Resources
 {
 public:
-    Resources(const LNTWEB_HOST &Host, const std::string &DocumentUrl);
+    Resources(const LNTWEB_HOST &Host, const std::string &DocumentUrl, bool TurnPhotos);
     ~Resources();
 
     bool Fetch(const std::string &Url, std::string &Data);
@@ -95,6 +95,7 @@ private:
 
     LNTWEB_HOST m_Host;
     const bool m_FromDrive;
+    const bool m_TurnPhotos;
     SRWLOCK m_Lock = SRWLOCK_INIT;
     std::map<std::string, std::string> m_Data;
     std::map<std::string, bool> m_Failed;

@@ -2757,7 +2757,7 @@ LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scri
     std::string Page = Html;
     if (Self->Cache)
         Self->Cache->DropAhead();
-    Self->Cache = std::make_shared<Resources>(Self->Host, Url);
+    Self->Cache = std::make_shared<Resources>(Self->Host, Url, Info.Browser);
     Self->Snapshot = std::make_shared<LayoutSnapshot>();
 
     if (Scripted || lntweb::HasScripts(Page))

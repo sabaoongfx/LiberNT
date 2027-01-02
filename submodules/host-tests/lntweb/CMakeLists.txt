@@ -54,6 +54,12 @@ target_compile_features(lntweb_picture PRIVATE cxx_std_17)
 target_compile_options(lntweb_picture PRIVATE -Wall -Wextra)
 add_test(NAME lntweb.picture COMMAND lntweb_picture)
 
+add_executable(lntweb_photo photo-test.cpp)
+target_include_directories(lntweb_photo PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/lntweb)
+target_compile_features(lntweb_photo PRIVATE cxx_std_17)
+target_compile_options(lntweb_photo PRIVATE -Wall -Wextra)
+add_test(NAME lntweb.photo COMMAND lntweb_photo)
+
 add_executable(lntweb_ahead ahead-test.cpp)
 target_include_directories(lntweb_ahead PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/lntweb)
 target_compile_features(lntweb_ahead PRIVATE cxx_std_17)

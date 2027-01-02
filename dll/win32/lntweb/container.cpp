@@ -7,6 +7,7 @@
 
 #include "lntwebp.h"
 #include "pagestyle.h"
+#include "phototurn.h"
 #include "webaddress.h"
 
 #include <objbase.h>
@@ -153,8 +154,8 @@ IsDriveFile(const std::string &Url)
            PathGetDriveNumberW(Path) >= 0 && Path[2] == L'\\';
 }
 
-Resources::Resources(const LNTWEB_HOST &Host, const std::string &DocumentUrl)
-    : m_Host(Host), m_FromDrive(IsDriveFile(DocumentUrl))
+Resources::Resources(const LNTWEB_HOST &Host, const std::string &DocumentUrl, bool TurnPhotos)
+    : m_Host(Host), m_FromDrive(IsDriveFile(DocumentUrl)), m_TurnPhotos(TurnPhotos)
 {
 }
 
@@ -1445,6 +1446,23 @@ DecodeSvg(const std::string &Data)
     return Result;
 }
 
+static void
+TurnImage(Image &Picture, int Orientation)
+{
+    bool Swap = SwapsSides(Orientation);
+    plutovg_surface_t *Turned = plutovg_surface_create(Swap ? Picture.Height : Picture.Width, Swap ? Picture.Width : Picture.Height);
+
+    if (!Turned)
+        return;
+    TurnPhoto((const uint32_t *)plutovg_surface_get_data(Picture.Surface), plutovg_surface_get_stride(Picture.Surface) / 4,
+              Picture.Width, Picture.Height, Orientation, (uint32_t *)plutovg_surface_get_data(Turned),
+              plutovg_surface_get_stride(Turned) / 4);
+    plutovg_surface_destroy(Picture.Surface);
+    Picture.Surface = Turned;
+    if (Swap)
+        std::swap(Picture.Width, Picture.Height);
+}
+
 static Image
 DecodeRaster(const std::string &Data)
 {
@@ -1517,7 +1535,13 @@ Resources::LoadImageData(const std::string &Url)
     try
     {
         if ((IsDataUrl(Url) ? DecodeDataUrl(Url, Data) : Fetch(Url, Data)) && !Data.empty())
+        {
             Result = LooksLikeSvg(Data, Url) ? DecodeSvg(Data) : DecodeRaster(Data);
+            /* TODO: image-orientation: none */
+            int Orientation = m_TurnPhotos && Result.Surface ? PhotoOrientation(Data) : 1;
+            if (Orientation != 1)
+                TurnImage(Result, Orientation);
+        }
         AddImage(Url, Result);
     }
     catch (const std::bad_alloc &)
