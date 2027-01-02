@@ -1848,6 +1848,12 @@ Container::svg_size(litehtml::uint_ptr Id)
     return ((SvgImage *)Id)->Size();
 }
 
+std::shared_ptr<const litehtml::svg_clip>
+Container::svg_clip_path(litehtml::uint_ptr Id, const std::string &Name, const litehtml::size &Box)
+{
+    return ((SvgImage *)Id)->ClipPath(Name, Box);
+}
+
 void
 Container::svg_draw(litehtml::uint_ptr Hdc, litehtml::uint_ptr Id, const litehtml::position &Position,
                     const litehtml::web_color &Color, const litehtml::svg_paint &Fill, const litehtml::clipping *Clip)

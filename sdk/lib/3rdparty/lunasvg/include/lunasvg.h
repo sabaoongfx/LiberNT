@@ -662,6 +662,27 @@ using ElementList = std::vector<Element>;
 
 class SVGRootElement;
 
+/**
+ * @brief What a clipPath element leaves, for the coordinates of the element that refers to it.
+ *
+ * A point is inside when one of the shapes contains it. A clip limits its shape or the whole region further.
+ */
+struct ClipRegion {
+    struct Segment {
+        char type; // M, L, C or Z
+        float points[6];
+    };
+
+    struct Shape {
+        std::vector<Segment> path;
+        bool evenOdd = false;
+        std::shared_ptr<const ClipRegion> clip;
+    };
+
+    std::vector<Shape> shapes;
+    std::shared_ptr<const ClipRegion> clip;
+};
+
 class LUNASVG_API Document {
 public:
     /**
@@ -764,6 +785,15 @@ public:
      * @return The Element with the specified ID, or a null `Element` if not found.
      */
     Element getElementById(const std::string& id) const;
+
+    /**
+     * @brief Returns the region of a clipPath element for a box at the origin.
+     * @param id The ID of the clipPath element.
+     * @param width The width of the box that is clipped.
+     * @param height The height of the box that is clipped.
+     * @return The region, or null if there is no such clipPath element or if it contains text, which is not supported.
+     */
+    std::shared_ptr<const ClipRegion> clipRegion(const std::string& id, float width, float height) const;
 
     /**
      * @brief Retrieves the document element.

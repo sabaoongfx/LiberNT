@@ -7,6 +7,8 @@
 #include "css_tokenizer.h"
 #include "types.h"
 #include <functional>
+#include <memory>
+#include <string>
 #include <vector>
 
 namespace litehtml
@@ -61,6 +63,7 @@ namespace litehtml
         clip_shape_circle,  // center, and lengths[0] or extent[0]
         clip_shape_ellipse, // center, and lengths or extent for each axis
         clip_shape_path,    // polygon(), path() and shape()
+        clip_shape_url,     // url, a clipPath element of the page
     };
 
     enum clip_extent
@@ -84,6 +87,7 @@ namespace litehtml
         css_border_radius         radius;
         bool                      even_odd = false;
         std::vector<clip_command> commands;
+        std::string               url;
 
         bool is_none() const
         {
@@ -96,6 +100,25 @@ namespace litehtml
         clipping resolve(const position& reference, const border_radiuses& corners, const clipping* parent = nullptr,
                          int transform_depth = 0) const;
     };
+
+    // The content of a clipPath element of an SVG image, in pixels from the corner of the clipped box.
+    // A point is inside when one of the parts contains it. A clip limits its part, or all of them, further.
+    struct svg_clip
+    {
+        struct part
+        {
+            clip_shape                      shape;
+            std::shared_ptr<const svg_clip> clip;
+        };
+        std::vector<part>               parts;
+        std::shared_ptr<const svg_clip> clip;
+
+        clip_outline resolve() const;
+    };
+
+    // The points that are in one of the outlines, or in all of them
+    clip_outline combine_outlines(const std::vector<clip_outline>& parts, bool all);
+    clipping     make_outline_clipping(clip_outline outline, const clipping* parent, int transform_depth);
 } // namespace litehtml
 
 #endif // LITEHTML_CLIP_PATH_H

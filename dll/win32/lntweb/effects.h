@@ -99,6 +99,7 @@ public:
     static std::unique_ptr<SvgImage> Load(const std::string &Code);
     litehtml::size Size() const { return m_Size; }
     const std::string &Code() const { return m_Code; }
+    std::shared_ptr<const litehtml::svg_clip> ClipPath(const std::string &Id, const litehtml::size &Box) const;
     plutovg_surface_t *Render(int Width, int Height, int PixelWidth, int PixelHeight, const litehtml::web_color &Color,
                               const litehtml::svg_paint &Fill);
 

@@ -2394,7 +2394,6 @@ namespace litehtml
     }
 
     // https://drafts.csswg.org/css-masking-1/#the-clip-path
-    // FIXME: url() is not supported
     void style::parse_clip_path(const css_token_vector& tokens, bool important)
     {
         clip_shape shape;

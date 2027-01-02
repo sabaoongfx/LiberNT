@@ -218,6 +218,8 @@ public:
                          const litehtml::shadow_paint &Shadow, const litehtml::clipping *Clip) override;
     litehtml::uint_ptr svg_load(const char *Code) override;
     litehtml::size svg_size(litehtml::uint_ptr Id) override;
+    std::shared_ptr<const litehtml::svg_clip> svg_clip_path(litehtml::uint_ptr Id, const std::string &Name,
+                                                            const litehtml::size &Box) override;
     void svg_draw(litehtml::uint_ptr Hdc, litehtml::uint_ptr Id, const litehtml::position &Position,
                   const litehtml::web_color &Color, const litehtml::svg_paint &Fill,
                   const litehtml::clipping *Clip) override;

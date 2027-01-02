@@ -738,6 +738,49 @@ SvgImage::Load(const std::string &Code)
     return Result;
 }
 
+static std::shared_ptr<const litehtml::svg_clip>
+ToClip(const std::shared_ptr<const lunasvg::ClipRegion> &Region)
+{
+    if (!Region)
+        return nullptr;
+
+    auto Result = std::make_shared<litehtml::svg_clip>();
+
+    for (const lunasvg::ClipRegion::Shape &Shape : Region->shapes)
+    {
+        litehtml::svg_clip::part Part;
+        auto Point = [](const float *At) { litehtml::clip_point Spot; Spot.x = At[0]; Spot.y = At[1]; return Spot; };
+
+        Part.shape.type = litehtml::clip_shape_path;
+        Part.shape.even_odd = Shape.evenOdd;
+        for (const lunasvg::ClipRegion::Segment &Segment : Shape.path)
+        {
+            litehtml::clip_command Command;
+
+            Command.type = Segment.type;
+            Command.end = Point(Segment.points + (Segment.type == 'C' ? 4 : 0));
+            if (Segment.type == 'C')
+            {
+                Command.control[0] = Point(Segment.points);
+                Command.control[1] = Point(Segment.points + 2);
+            }
+            Part.shape.commands.push_back(Command);
+        }
+        Part.clip = ToClip(Shape.clip);
+        Result->parts.push_back(std::move(Part));
+    }
+    Result->clip = ToClip(Region->clip);
+    return Result;
+}
+
+std::shared_ptr<const litehtml::svg_clip>
+SvgImage::ClipPath(const std::string &Id, const litehtml::size &Box) const
+{
+    auto Document = lunasvg::Document::loadFromData(m_Code.data(), m_Code.size());
+
+    return Document ? ToClip(Document->clipRegion(Id, Box.width.value(), Box.height.value())) : nullptr;
+}
+
 plutovg_surface_t *
 SvgImage::Render(int Width, int Height, int PixelWidth, int PixelHeight, const litehtml::web_color &Color,
                  const litehtml::svg_paint &Fill)

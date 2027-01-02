@@ -32,6 +32,36 @@ void litehtml::el_svg::get_content_size(size& sz, pixel_t /*max_width*/)
     }
 }
 
+std::shared_ptr<const litehtml::clip_outline> litehtml::el_svg::clip_path_outline(const std::string& id, const size& box)
+{
+    if(m_source.find(id) == std::string::npos)
+    {
+        return nullptr;
+    }
+    for(const auto& kept : m_clips)
+    {
+        if(kept.id == id && kept.box.width == box.width && kept.box.height == box.height)
+        {
+            return kept.outline;
+        }
+    }
+    std::shared_ptr<const clip_outline> outline;
+    ensure_loaded();
+    if(m_svg_id)
+    {
+        if(const auto clip = get_document()->container()->svg_clip_path(m_svg_id, id, box))
+        {
+            outline = std::make_shared<const clip_outline>(clip->resolve());
+        }
+    }
+    if(m_clips.size() >= 32)
+    {
+        m_clips.clear();
+    }
+    m_clips.push_back({id, box, outline});
+    return outline;
+}
+
 bool litehtml::el_svg::is_replaced() const
 {
     return true;

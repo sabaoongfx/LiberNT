@@ -2,6 +2,7 @@
 #include "css_parser.h"
 #include "gradient.h"
 #include "html.h"
+#include "style.h"
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -954,22 +955,8 @@ namespace litehtml
             }
             clipping finish(bool even_odd, const clipping* parent, int transform_depth)
             {
-                float left = 0, top = 0, right = 0, bottom = 0;
-                bool  first = true;
-                for(const auto& ring : m_outline.rings)
-                {
-                    for(const auto& corner : ring)
-                    {
-                        left   = first ? corner.x : std::min(left, corner.x);
-                        top    = first ? corner.y : std::min(top, corner.y);
-                        right  = first ? corner.x : std::max(right, corner.x);
-                        bottom = first ? corner.y : std::max(bottom, corner.y);
-                        first  = false;
-                    }
-                }
                 m_outline.even_odd = even_odd;
-                return clipping(position(pixel_t(left), pixel_t(top), pixel_t(right - left), pixel_t(bottom - top)),
-                                std::make_shared<const clip_outline>(std::move(m_outline)), parent, transform_depth);
+                return make_outline_clipping(std::move(m_outline), parent, transform_depth);
             }
         };
 
@@ -1037,6 +1024,219 @@ namespace litehtml
         }
     } // namespace
 
+    namespace
+    {
+        struct outline_bounds
+        {
+            float left = 0, top = 0, right = 0, bottom = 0;
+            bool  empty = true;
+
+            explicit outline_bounds(const clip_outline& outline)
+            {
+                for(const auto& ring : outline.rings)
+                {
+                    for(const auto& corner : ring)
+                    {
+                        left   = empty ? corner.x : std::min(left, corner.x);
+                        top    = empty ? corner.y : std::min(top, corner.y);
+                        right  = empty ? corner.x : std::max(right, corner.x);
+                        bottom = empty ? corner.y : std::max(bottom, corner.y);
+                        empty  = false;
+                    }
+                }
+            }
+            bool apart(const outline_bounds& other) const
+            {
+                return empty || other.empty || right <= other.left || other.right <= left || bottom <= other.top ||
+                       other.bottom <= top;
+            }
+        };
+
+        // A side of a ring that is not horizontal, from its upper end to its lower end
+        struct slope
+        {
+            double x0, y0, x1, y1;
+            int    turn;
+            size_t part;
+
+            double at(double y) const
+            {
+                return x0 + (x1 - x0) * (y - y0) / (y1 - y0);
+            }
+        };
+
+        // More sides than this take too long to cut into pieces.
+        constexpr size_t most_slopes = 20000;
+        constexpr double thin        = 1e-6;
+    } // namespace
+
+    clipping make_outline_clipping(clip_outline outline, const clipping* parent, int transform_depth)
+    {
+        const outline_bounds box(outline);
+        return clipping(position(pixel_t(box.left), pixel_t(box.top), pixel_t(box.right - box.left), pixel_t(box.bottom - box.top)),
+                        std::make_shared<const clip_outline>(std::move(outline)), parent, transform_depth);
+    }
+
+    // Cuts the plane into horizontal bands in which no two sides cross, and keeps the pieces that are inside.
+    // All pieces turn the same way, so that they can lie side by side in one outline.
+    clip_outline combine_outlines(const std::vector<clip_outline>& parts, bool all)
+    {
+        if(parts.size() == 1)
+        {
+            return parts[0];
+        }
+        clip_outline                out;
+        std::vector<outline_bounds> bounds;
+        std::vector<slope>          slopes;
+        bool                        apart = true, same_rule = true;
+        for(size_t index = 0; index < parts.size(); index++)
+        {
+            bounds.emplace_back(parts[index]);
+            for(size_t other = 0; other < index && apart; other++)
+            {
+                apart = bounds[index].apart(bounds[other]);
+            }
+            same_rule = same_rule && parts[index].even_odd == parts[0].even_odd;
+            for(const auto& ring : parts[index].rings)
+            {
+                for(size_t at = 0; at < ring.size(); at++)
+                {
+                    const pointF &from = ring[at], &to = ring[(at + 1) % ring.size()];
+                    if(from.y < to.y)
+                    {
+                        slopes.push_back({from.x, from.y, to.x, to.y, 1, index});
+                    } else if(to.y < from.y)
+                    {
+                        slopes.push_back({to.x, to.y, from.x, from.y, -1, index});
+                    }
+                }
+            }
+        }
+        if(!all && ((apart && same_rule) || slopes.size() > most_slopes))
+        {
+            out.even_odd = same_rule && !parts.empty() && parts[0].even_odd;
+            for(const auto& part : parts)
+            {
+                out.rings.insert(out.rings.end(), part.rings.begin(), part.rings.end());
+            }
+            return out;
+        }
+        if(all && slopes.size() > most_slopes)
+        {
+            return parts[0];
+        }
+
+        std::sort(slopes.begin(), slopes.end(), [](const slope& one, const slope& two) { return one.y0 < two.y0; });
+        std::vector<double> levels;
+        for(size_t index = 0; index < slopes.size(); index++)
+        {
+            const slope& one = slopes[index];
+            levels.push_back(one.y0);
+            levels.push_back(one.y1);
+            for(size_t next = index + 1; next < slopes.size() && slopes[next].y0 < one.y1; next++)
+            {
+                const slope& two = slopes[next];
+                const double from = two.y0, to = std::min(one.y1, two.y1);
+                const double before = one.at(from) - two.at(from), after = one.at(to) - two.at(to);
+                if((before < 0 && after > 0) || (before > 0 && after < 0))
+                {
+                    levels.push_back(from + (to - from) * before / (before - after));
+                }
+            }
+        }
+        std::sort(levels.begin(), levels.end());
+
+        struct piece
+        {
+            const slope *left, *right;
+            size_t       ring;
+        };
+        std::vector<piece>                            above, now;
+        std::vector<const slope*>                     active;
+        std::vector<std::pair<double, const slope*>> order;
+        std::vector<int>                              winding(parts.size());
+        size_t                                        next = 0;
+        const size_t                                  wanted = all ? parts.size() : 1;
+        for(size_t level = 1, last = 0; level < levels.size(); level++)
+        {
+            const double top = levels[last], bottom = levels[level], middle = (top + bottom) / 2;
+            if(bottom - top < thin)
+            {
+                continue;
+            }
+            last = level;
+            while(next < slopes.size() && slopes[next].y0 < middle)
+            {
+                active.push_back(&slopes[next++]);
+            }
+            active.erase(std::remove_if(active.begin(), active.end(), [&](const slope* side) { return side->y1 <= middle; }),
+                         active.end());
+            order.clear();
+            for(const slope* side : active)
+            {
+                order.emplace_back(side->at(middle), side);
+            }
+            std::sort(order.begin(), order.end());
+            std::fill(winding.begin(), winding.end(), 0);
+            now.clear();
+            size_t       inside = 0;
+            const slope* left   = nullptr;
+            for(const auto& item : order)
+            {
+                const slope* side = item.second;
+                int&         turns = winding[side->part];
+                auto         covered = [&] { return parts[side->part].even_odd ? turns % 2 != 0 : turns != 0; };
+                const bool   before  = covered();
+                turns               += side->turn;
+                const bool after     = covered();
+                const bool was_in    = inside >= wanted;
+                inside              += after ? !before : 0;
+                inside              -= before ? !after : 0;
+                const bool is_in     = inside >= wanted;
+                if(is_in && !was_in)
+                {
+                    left = side;
+                } else if(was_in && !is_in && left && item.first - left->at(middle) > thin)
+                {
+                    const pointF left_end(static_cast<float>(left->at(bottom)), static_cast<float>(bottom));
+                    const pointF right_end(static_cast<float>(side->at(bottom)), static_cast<float>(bottom));
+                    auto         same = std::find_if(above.begin(), above.end(), [&](const piece& old) {
+                        return old.left == left && old.right == side;
+                    });
+                    if(same != above.end())
+                    {
+                        // The piece of the band above goes on.
+                        out.rings[same->ring][2] = right_end;
+                        out.rings[same->ring][3] = left_end;
+                        now.push_back(*same);
+                        continue;
+                    }
+                    now.push_back({left, side, out.rings.size()});
+                    out.rings.push_back({pointF(static_cast<float>(left->at(top)), static_cast<float>(top)),
+                                         pointF(static_cast<float>(side->at(top)), static_cast<float>(top)), right_end, left_end});
+                }
+            }
+            above.swap(now);
+        }
+        return out;
+    }
+
+    clip_outline svg_clip::resolve() const
+    {
+        std::vector<clip_outline> outlines;
+        for(const auto& item : parts)
+        {
+            const clipping region = item.shape.resolve(position(), border_radiuses());
+            outlines.push_back(region.outline() ? *region.outline() : clip_outline());
+            if(item.clip)
+            {
+                outlines.back() = combine_outlines({outlines.back(), item.clip->resolve()}, true);
+            }
+        }
+        clip_outline result = combine_outlines(outlines, false);
+        return clip ? combine_outlines({result, clip->resolve()}, true) : result;
+    }
+
     bool clip_outline::contains(float x, float y) const
     {
         int winding = 0, crossings = 0;
@@ -1082,6 +1282,12 @@ namespace litehtml
         if(tokens.empty() || tokens.size() > 2)
         {
             return false;
+        }
+        if(tokens.size() == 1 && parse_url(tokens[0], shape.url))
+        {
+            shape.type = clip_shape_url;
+            *this      = std::move(shape);
+            return true;
         }
         for(const auto& token : tokens)
         {

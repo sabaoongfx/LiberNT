@@ -90,6 +90,8 @@ namespace litehtml
       private:
         std::shared_ptr<element>      m_root;
         std::shared_ptr<render_item>  m_root_render;
+        // The inline SVG images, for what other elements take from them
+        std::vector<std::weak_ptr<element>> m_svg_images;
         // Elements whose boxes are children of the root box, while the boxes are made.
         std::vector<std::shared_ptr<element>> m_top_layer;
         document_container*           m_container;
@@ -354,6 +356,8 @@ namespace litehtml
             m_top_layer.push_back(el);
         }
         std::shared_ptr<render_item>   root_render();
+        // The outline of the clipPath element that a url() names, for a box at the origin; nullptr when there is none
+        std::shared_ptr<const clip_outline> clip_path_outline(const std::string& url, const size& box) const;
         void                           get_fixed_boxes(position::vector& fixed_boxes);
         void                           add_fixed_box(const position& pos);
         void                           add_media_list(const media_query_list_list::ptr& list);

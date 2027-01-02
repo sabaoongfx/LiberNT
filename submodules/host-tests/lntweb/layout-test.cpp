@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Sabaoon Ullah <165472223+sabaoongfx@users.noreply.github.com>
  */
 
+#include "effects.h"
 #include <litehtml.h>
 #include "drawlist.h"
 #include "pagelayout.h"
@@ -1657,6 +1658,39 @@ TestClipPath(void)
    The expected values are those of document.elementFromPoint in Chromium 159, except for the box with round
    corners, where that is not exact and they come from the picture. */
 static void
+CheckReach(TestContainer &Container, const std::string &Before, const std::string &Style, const char *Expected)
+{
+    std::string Html = "<!DOCTYPE html><body style='margin: 0; padding: 15px 20px; display: flow-root'>" + Before +
+                       "<div id='a' style='width: 80px; height: 40px; " + Style +
+                       "'><p style='margin: -12px 0 0 -18px; width: 200px; height: 100px'></p></div>";
+    litehtml::document::ptr Document = Load(Container, Html);
+    std::string Found;
+
+    for (int Row = 0; Row < 14; Row++)
+    {
+        unsigned Bits = 0;
+        char Text[16];
+
+        for (int Column = 0; Column < 24; Column++)
+        {
+            /* Between the pixels, so that no point lies on an edge */
+            float X = Column * 5 + 2.5f, Y = Row * 5 + 1.5f;
+            litehtml::element::ptr Hit = Document->root_render()->get_element_by_point(X, Y, X, Y, X, Y, nullptr);
+            const char *Tag = Hit ? Hit->get_tagName() : "";
+
+            Bits = Bits * 2 + (!strcmp(Tag, "div") || !strcmp(Tag, "p"));
+        }
+        snprintf(Text, sizeof(Text), "%s%x", Row ? " " : "", Bits);
+        Found += Text;
+    }
+    if (Found != Expected)
+    {
+        printf("%s %s: reached at\n  %s, expected\n  %s\n", Before.c_str(), Style.c_str(), Found.c_str(), Expected);
+        Failures++;
+    }
+}
+
+static void
 TestClipShapes(void)
 {
     static const struct
@@ -1766,34 +1800,156 @@ TestClipShapes(void)
     for (const auto &Case : Cases)
     {
         TestContainer Container;
-        std::string Html = "<!DOCTYPE html><body style='margin: 0; padding: 15px 20px; display: flow-root'>"
-                           "<div id='a' style='width: 80px; height: 40px; " + std::string(Case.Style) +
-                           "'><p style='margin: -12px 0 0 -18px; width: 200px; height: 100px'></p></div>";
-        litehtml::document::ptr Document = Load(Container, Html);
-        std::string Found;
 
-        for (int Row = 0; Row < 14; Row++)
+        CheckReach(Container, "", Case.Style, Case.Expected);
+    }
+}
+
+/* Reads the images as the browser does, without drawing them */
+class SvgContainer : public TestContainer
+{
+public:
+    std::vector<std::unique_ptr<lntweb::SvgImage>> Images;
+
+    litehtml::uint_ptr svg_load(const char *Code) override
+    {
+        Images.push_back(lntweb::SvgImage::Load(Code));
+        return (litehtml::uint_ptr)Images.back().get();
+    }
+    std::shared_ptr<const litehtml::svg_clip> svg_clip_path(litehtml::uint_ptr Id, const std::string &Name,
+                                                            const litehtml::size &Box) override
+    {
+        return ((lntweb::SvgImage *)Id)->ClipPath(Name, Box);
+    }
+};
+
+/* The same for clip paths that are elements of an SVG image */
+static void
+TestClipElements(void)
+{
+    static const struct
+    {
+        const char *ImageStyle;
+        const char *Style;
+        const char *Image;
+        const char *Expected;
+    } Cases[] = {
+        /* The names as scripts write the page out */
+        { "width:0;height:0;position:absolute", "",
+          "<clippath id='c'><circle cx='40' cy='20' r='16'/></clippath>",
+          "0 0 3c00 7e00 7e00 7e00 7e00 3c00 0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='c'><circle cx='40' cy='20' r='16'/></clipPath>",
+          "0 0 3c00 7e00 7e00 7e00 7e00 3c00 0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='c' clipPathUnits='objectBoundingBox'><circle cx='.5' cy='.5' r='.43'/></clipPath>",
+          "0 3c00 1ff80 3ffc0 7ffe0 7ffe0 3ffc0 ff00 0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='c'><rect x='4' y='4' width='30' height='20'/><circle cx='52' cy='22' r='16'/></clipPath>",
+          "0 0 7e700 7ef80 7ffc0 7ffc0 1f80 f80 0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='c'><rect x='4' y='4' width='40' height='30'/><path d='M30 10V39H74V10Z'/></clipPath>",
+          "0 0 7f800 7ffe0 7ffe0 7ffe0 7ffe0 7ffe0 3fe0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='c'><path clip-rule='evenodd' d='M4 4H74V37H4Z M19 14V29H59V14Z'/><circle cx='39' cy='21' r='6'/></clipPath>",
+          "0 0 7ffe0 7ffe0 718e0 718e0 700e0 7ffe0 0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='c' transform='translate(20 5) scale(.5)'><rect width='80' height='40'/></clipPath>",
+          "0 0 ff00 ff00 ff00 ff00 0 0 0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='c'><polygon points='40,0 79,39 1,39' transform='rotate(20 40 20)'/></clipPath>",
+          "0 c00 3c00 fe00 3fe00 ffe00 3ff00 ff00 1f80 380 40 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='d'><rect x='0' y='0' width='40' height='40'/></clipPath><clipPath id='c' clip-path='url(#d)'><circle cx='40' cy='20' r='18'/></clipPath>",
+          "0 1000 7000 7000 f000 f000 7000 3000 0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='d'><rect x='0' y='0' width='40' height='40'/></clipPath><clipPath id='c'><circle cx='40' cy='20' r='18' clip-path='url(#d)'/><rect x='62' y='2' width='14' height='14'/></clipPath>",
+          "0 10e0 70e0 70e0 f000 f000 7000 3000 0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<defs><ellipse id='e' cx='40' cy='20' rx='30' ry='12'/><clipPath id='c'><use href='#e' x='6'/></clipPath></defs>",
+          "0 0 1e00 ffc0 1ffe0 1ffe0 7f80 0 0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='c'></clipPath>",
+          "0 0 0 0 0 0 0 0 0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='c'><circle cx='40' cy='20' r='16' display='none'/><rect width='24' height='24'/></clipPath>",
+          "0 f8000 f8000 f8000 f8000 f8000 0 0 0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='x'><circle cx='40' cy='20' r='16'/></clipPath>",
+          "0 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff" },
+        { "width:0;height:0;position:absolute", "",
+          "<g id='c'><circle cx='40' cy='20' r='16'/></g>",
+          "0 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='c' clipPathUnits='objectBoundingBox'><path d='M0 .5L.5 0L1 .5L.5 1Z'/><rect x='.8' y='0' width='.2' height='.3'/></clipPath>",
+          "0 1870 7e70 1ff80 7ffe0 7ffe0 1ff80 7e00 1800 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='c'><circle cx='40' cy='20' r='16' visibility='hidden'/><rect width='24' height='24'/></clipPath>",
+          "0 f8000 f8000 f8000 f8000 f8000 0 0 0 0 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "",
+          "<clipPath id='c' clip-path='url(#c)'><circle cx='40' cy='20' r='16'/></clipPath>",
+          "0 0 3c00 7e00 7e00 7e00 7e00 3c00 0 0 0 0 0 0" },
+        { "display:none", "",
+          "<clipPath id='c'><circle cx='40' cy='20' r='16'/></clipPath>",
+          "0 ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff ffffff" },
+        { "width:0;height:0;position:absolute", "padding:10px;border:5px solid",
+          "<clipPath id='c'><circle cx='40' cy='20' r='16'/></clipPath>",
+          "0 0 0 0 3c00 7e00 7e00 7e00 7e00 3c00 0 0 0 0" },
+        { "width:0;height:0;position:absolute", "padding:10px;border:5px solid",
+          "<clipPath id='c' clipPathUnits='objectBoundingBox'><circle cx='.5' cy='.5' r='.43'/></clipPath>",
+          "0 0 0 0 fc0 7ff8 fffc 1fffe 3ffff 3ffff 3ffff 3ffff 3ffff 1fffe" } };
+
+    for (const auto &Case : Cases)
+    {
+        SvgContainer Container;
+
+        CheckReach(Container, "<svg style='" + std::string(Case.ImageStyle) + "'>" + Case.Image + "</svg>",
+                   std::string(Case.Style) + "; clip-path: url(#c)", Case.Expected);
+    }
+}
+
+/* A combined outline has a point when one, or when all, of its parts have it */
+static void
+TestCombinedOutlines(void)
+{
+    unsigned Seed = 1;
+    auto Random = [&Seed](int Range) { Seed = Seed * 1103515245 + 12345; return (int)(Seed >> 16 & 0x7FFF) % Range; };
+    int Wrong = 0, Inside = 0;
+
+    for (int Round = 0; Round < 400; Round++)
+    {
+        std::vector<litehtml::clip_outline> Parts(2 + Random(3));
+
+        for (litehtml::clip_outline &Part : Parts)
         {
-            unsigned Bits = 0;
-            char Text[16];
+            Part.even_odd = Random(2) != 0;
+            Part.rings.resize(1 + Random(2));
+            for (auto &Ring : Part.rings)
+                for (int Corner = 3 + Random(6); Corner > 0; Corner--)
+                    Ring.emplace_back((float)Random(40), (float)Random(40));
+        }
+        for (bool All : { false, true })
+        {
+            litehtml::clip_outline Whole = litehtml::combine_outlines(Parts, All);
 
-            for (int Column = 0; Column < 24; Column++)
+            for (int Point = 0; Point < 200; Point++)
             {
-                /* Between the pixels, so that no point lies on an edge */
-                float X = Column * 5 + 2.5f, Y = Row * 5 + 1.5f;
-                litehtml::element::ptr Hit = Document->root_render()->get_element_by_point(X, Y, X, Y, X, Y, nullptr);
-                const char *Tag = Hit ? Hit->get_tagName() : "";
+                float X = Random(40) + 0.37f, Y = Random(40) + 0.59f;
+                size_t Count = 0;
 
-                Bits = Bits * 2 + (!strcmp(Tag, "div") || !strcmp(Tag, "p"));
+                for (const litehtml::clip_outline &Part : Parts)
+                    Count += Part.contains(X, Y);
+                bool Expected = All ? Count == Parts.size() : Count > 0;
+                Inside += Expected;
+                Wrong += Whole.contains(X, Y) != Expected;
             }
-            snprintf(Text, sizeof(Text), "%s%x", Row ? " " : "", Bits);
-            Found += Text;
         }
-        if (Found != Case.Expected)
-        {
-            printf("%s: reached at\n  %s, expected\n  %s\n", Case.Style, Found.c_str(), Case.Expected);
-            Failures++;
-        }
+    }
+    /* A point within rounding of an edge may fall on either side */
+    if (Wrong > 4 || Inside < 10000)
+    {
+        printf("combined outlines: %d points of 160000 are wrong, %d are inside\n", Wrong, Inside);
+        Failures++;
     }
 }
 
@@ -2543,6 +2699,8 @@ main(int argc, char **argv)
     TestLaidOutOnce();
     TestClipPath();
     TestClipShapes();
+    TestClipElements();
+    TestCombinedOutlines();
     TestTopLayer();
     TestTooltip();
     TestHeldAnimations();

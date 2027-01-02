@@ -12,6 +12,7 @@
 #include "element.h"
 #include "font_description.h"
 #include "mask.h"
+#include "clip_path.h"
 #include "svg_paint.h"
 #include <memory>
 #include <functional>
@@ -296,6 +297,12 @@ namespace litehtml
                               const litehtml::web_color& /*current_color*/, const litehtml::svg_paint& /*fill*/,
                               const litehtml::clipping* /*clip*/)
         {
+        }
+        // The content of the clipPath element with this id, for a box of this size. nullptr when the image has none.
+        virtual std::shared_ptr<const svg_clip> svg_clip_path(uint_ptr /*svg_id*/, const std::string& /*id*/,
+                                                              const litehtml::size& /*box*/)
+        {
+            return nullptr;
         }
 
       protected:

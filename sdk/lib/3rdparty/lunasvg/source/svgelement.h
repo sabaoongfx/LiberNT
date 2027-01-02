@@ -474,6 +474,9 @@ public:
     void applyClipMask(SVGRenderState& state) const;
     void applyClipPath(SVGRenderState& state) const;
 
+    // The same region as shapes. The list has the elements that are being read, to find references in a circle.
+    std::shared_ptr<const ClipRegion> clipRegion(const Transform& transform, const Rect& bbox, std::vector<const SVGClipPathElement*>& active, int& room) const;
+
     bool requiresMasking() const;
 
 private:

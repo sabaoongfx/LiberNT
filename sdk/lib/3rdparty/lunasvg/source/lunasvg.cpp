@@ -530,6 +530,18 @@ Element Document::getElementById(const std::string& id) const
     return m_rootElement->getElementById(id);
 }
 
+std::shared_ptr<const ClipRegion> Document::clipRegion(const std::string& id, float width, float height) const
+{
+    auto clipPath = rootElement(true)->getClipper(id);
+    if(clipPath == nullptr)
+        return nullptr;
+    // Clip paths that refer to each other can multiply their shapes.
+    int room = 2000;
+    std::vector<const SVGClipPathElement*> active;
+    auto region = clipPath->clipRegion(Transform::Identity, Rect(0, 0, width, height), active, room);
+    return room > 0 ? region : nullptr;
+}
+
 Element Document::documentElement() const
 {
     return m_rootElement.get();

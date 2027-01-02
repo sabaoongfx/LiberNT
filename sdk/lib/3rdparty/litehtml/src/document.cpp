@@ -733,6 +733,55 @@ namespace litehtml
         return output;
     }
 
+    // HTML has no upper case in tag names, so <clippath> is a clipPath element, but SVG readers tell them apart.
+    static std::string with_svg_tag_names(std::string source)
+    {
+        for(size_t at = source.find('<'); at != std::string::npos; at = source.find('<', at + 1))
+        {
+            const size_t start = at + 1 + (source.compare(at, 2, "</") == 0);
+            size_t       end   = start;
+            while(end < source.size() && isalnum(static_cast<unsigned char>(source[end])))
+            {
+                end++;
+            }
+            const GumboStringPiece name = {source.data() + start, end - start};
+            if(const char* known = end > start ? gumbo_normalize_svg_tagname(&name) : nullptr)
+            {
+                // Only the case is different.
+                source.replace(start, end - start, known);
+            }
+        }
+        return source;
+    }
+
+    std::shared_ptr<const clip_outline> document::clip_path_outline(const std::string& url, const size& box) const
+    {
+        // FIXME: clip paths in other files are not supported
+        if(url.size() < 2 || url[0] != '#')
+        {
+            return nullptr;
+        }
+        const std::string id = url.substr(1);
+        for(const auto& weak : m_svg_images)
+        {
+            const auto image = std::dynamic_pointer_cast<el_svg>(weak.lock());
+            bool       shown = image != nullptr;
+            // An image that is not displayed has no clip paths either, as in other browsers.
+            for(element::ptr el = image; el && shown; el = el->parent())
+            {
+                shown = el->css().get_display() != display_none;
+            }
+            if(shown)
+            {
+                if(auto outline = image->clip_path_outline(id, box))
+                {
+                    return outline;
+                }
+            }
+        }
+        return nullptr;
+    }
+
     std::shared_ptr<element> document::create_gumbo_element(void* gnode, bool& parseTextNode, const std::string* source)
     {
         auto* node = static_cast<GumboNode*>(gnode);
@@ -765,7 +814,11 @@ namespace litehtml
         }
         if(ret && source && node->v.element.tag == GUMBO_TAG_SVG)
         {
-            ret->set_svg_source(get_source_text(node, *source));
+            ret->set_svg_source(with_svg_tag_names(get_source_text(node, *source)));
+            m_svg_images.erase(std::remove_if(m_svg_images.begin(), m_svg_images.end(),
+                                              [](const std::weak_ptr<element>& image) { return image.expired(); }),
+                               m_svg_images.end());
+            m_svg_images.push_back(ret);
         }
         return ret;
     }

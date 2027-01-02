@@ -6,6 +6,8 @@
 #include "svglayoutstate.h"
 #include "svgrenderstate.h"
 
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 
@@ -1176,6 +1178,109 @@ void SVGClipPathElement::applyClipPath(SVGRenderState& state) const
     }
 
     state->clipRect(Rect::Empty, FillRule::NonZero, Transform::Identity);
+}
+
+std::shared_ptr<const ClipRegion> SVGClipPathElement::clipRegion(const Transform& transform, const Rect& bbox, std::vector<const SVGClipPathElement*>& active, int& room) const
+{
+    auto region = std::make_shared<ClipRegion>();
+    auto contentTransform = transform * localTransform();
+    if(m_clipPathUnits.value() == Units::ObjectBoundingBox) {
+        contentTransform.translate(bbox.x, bbox.y);
+        contentTransform.scale(bbox.w, bbox.h);
+    }
+
+    active.push_back(this);
+    auto isActive = [&](const SVGClipPathElement* element) {
+        return std::find(active.begin(), active.end(), element) != active.end();
+    };
+
+    for(const auto& child : children()) {
+        auto element = toSVGElement(child);
+        if(element == nullptr || element->isDisplayNone())
+            continue;
+        Transform shapeTransform(contentTransform);
+        const SVGClipPathElement* outerClipper = nullptr;
+        auto outerBox = Rect::Empty;
+        auto outerTransform = contentTransform;
+        auto shapeElement = toSVGGeometryElement(element);
+        if(shapeElement == nullptr) {
+            if(element->isTextPositioningElement())
+                room = 0;
+            if(element->id() != ElementID::Use)
+                continue;
+            shapeTransform.multiply(element->localTransform());
+            outerClipper = element->clipper();
+            outerBox = element->fillBoundingBox();
+            outerTransform = shapeTransform;
+            auto target = toSVGElement(element->firstChild());
+            if(target && target->isTextPositioningElement())
+                room = 0;
+            shapeElement = toSVGGeometryElement(target);
+        }
+
+        if(shapeElement == nullptr || !shapeElement->isRenderable())
+            continue;
+        if(room-- <= 0)
+            break;
+        ClipRegion::Shape shape;
+        shapeTransform.multiply(shapeElement->localTransform());
+        shape.evenOdd = shapeElement->clip_rule() == FillRule::EvenOdd;
+        std::array<Point, 3> points;
+        for(PathIterator it(shapeElement->path()); !it.isDone(); it.next()) {
+            ClipRegion::Segment segment = {};
+            int count = 1;
+            switch(it.currentSegment(points)) {
+            case PathCommand::MoveTo:
+                segment.type = 'M';
+                break;
+            case PathCommand::LineTo:
+                segment.type = 'L';
+                break;
+            case PathCommand::CubicTo:
+                segment.type = 'C';
+                count = 3;
+                break;
+            case PathCommand::Close:
+                segment.type = 'Z';
+                count = 0;
+                break;
+            }
+
+            for(int index = 0; index < count; ++index) {
+                auto point = shapeTransform.mapPoint(points[index]);
+                segment.points[index * 2] = point.x;
+                segment.points[index * 2 + 1] = point.y;
+            }
+
+            shape.path.push_back(segment);
+        }
+
+        auto shapeClipper = shapeElement->clipper();
+        if(shapeClipper && !isActive(shapeClipper))
+            shape.clip = shapeClipper->clipRegion(shapeTransform, shapeElement->fillBoundingBox(), active, room);
+        if(outerClipper && !isActive(outerClipper)) {
+            auto outerRegion = outerClipper->clipRegion(outerTransform, outerBox, active, room);
+            if(shape.clip) {
+                // Both limit the shape: a region with the shape in it that the outer one clips
+                auto both = std::make_shared<ClipRegion>();
+                both->shapes.push_back(std::move(shape));
+                both->clip = outerRegion;
+                shape = ClipRegion::Shape();
+                shape.path = both->shapes.front().path;
+                shape.evenOdd = both->shapes.front().evenOdd;
+                shape.clip = both;
+            } else {
+                shape.clip = outerRegion;
+            }
+        }
+
+        region->shapes.push_back(std::move(shape));
+    }
+
+    if(clipper() && !isActive(clipper()))
+        region->clip = clipper()->clipRegion(transform, bbox, active, room);
+    active.pop_back();
+    return region;
 }
 
 bool SVGClipPathElement::requiresMasking() const

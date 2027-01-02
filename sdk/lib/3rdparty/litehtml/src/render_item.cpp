@@ -89,10 +89,10 @@ void litehtml::draw_element_layer(const std::shared_ptr<litehtml::render_item>& 
         container->push_mask(hdc, layers);
     }
     litehtml::clipping clip_paths[4];
-    if(el->has_clip_path())
+    litehtml::clipping region;
+    if(el->clip_path_region(x, y, doc->paint_transform_depth(), region))
     {
-        const litehtml::clipping region = el->clip_path_region(x, y, doc->paint_transform_depth());
-        size_t                   index  = 0;
+        size_t index = 0;
         for(auto chain : {&draw_clipping, &cur_clipping, &abs_clipping, &fixed_clipping})
         {
             clip_paths[index] = region;
@@ -2845,13 +2845,12 @@ bool litehtml::render_item::is_point_inside(pixel_t x, pixel_t y) const
     return pos.is_point_inside(x, y) && inside_clip_path(x, y);
 }
 
-bool litehtml::render_item::has_clip_path() const
+bool litehtml::render_item::clip_path_region(pixel_t x, pixel_t y, int transform_depth, clipping& region) const
 {
-    return !css().get_clip_path().is_none() && creates_stacking_context();
-}
-
-litehtml::clipping litehtml::render_item::clip_path_region(pixel_t x, pixel_t y, int transform_depth) const
-{
+    if(css().get_clip_path().is_none() || !creates_stacking_context())
+    {
+        return false;
+    }
     const clip_shape& shape = css().get_clip_path();
     position          content = m_pos;
     bool              has_boxes = false;
@@ -2877,6 +2876,25 @@ litehtml::clipping litehtml::render_item::clip_path_region(pixel_t x, pixel_t y,
     {
         border_box += m_padding;
         border_box += m_borders;
+    }
+    if(shape.type == clip_shape_url)
+    {
+        const auto kept = src_el()->get_document()->clip_path_outline(shape.url, {border_box.width, border_box.height});
+        if(!kept)
+        {
+            return false;
+        }
+        clip_outline outline = *kept;
+        for(auto& ring : outline.rings)
+        {
+            for(auto& corner : ring)
+            {
+                corner.x += static_cast<float>((border_box.x + x).value());
+                corner.y += static_cast<float>((border_box.y + y).value());
+            }
+        }
+        region = make_outline_clipping(std::move(outline), nullptr, transform_depth);
+        return true;
     }
     border_radiuses corners;
     if(shape.type == clip_shape_box)
@@ -2925,16 +2943,17 @@ litehtml::clipping litehtml::render_item::clip_path_region(pixel_t x, pixel_t y,
     }
     reference.x += x;
     reference.y += y;
-    return shape.resolve(reference, corners, nullptr, transform_depth);
+    region = shape.resolve(reference, corners, nullptr, transform_depth);
+    return true;
 }
 
 bool litehtml::render_item::inside_clip_path(pixel_t x, pixel_t y) const
 {
-    if(!has_clip_path())
+    clipping region;
+    if(!clip_path_region(0_px, 0_px, 0, region))
     {
         return true;
     }
-    const clipping region = clip_path_region(0_px, 0_px, 0);
     return region.pos().is_point_inside(x, y) &&
            (!region.outline() || region.outline()->contains(static_cast<float>(x.value()), static_cast<float>(y.value())));
 }

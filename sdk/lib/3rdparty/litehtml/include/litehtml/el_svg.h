@@ -12,6 +12,14 @@ namespace litehtml
         std::string m_source;
         uint_ptr    m_svg_id = 0;
 
+        struct kept_clip
+        {
+            std::string                         id;
+            size                                box;
+            std::shared_ptr<const clip_outline> outline;
+        };
+        std::vector<kept_clip> m_clips;
+
         void ensure_loaded();
 
       public:
@@ -23,6 +31,9 @@ namespace litehtml
         void draw(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, const clipping* clip_chain,
                   const std::shared_ptr<render_item>& ri) override;
         void get_content_size(size& sz, pixel_t max_width) override;
+
+        // The outline of a clipPath element in this image, or nullptr
+        std::shared_ptr<const clip_outline> clip_path_outline(const std::string& id, const size& box);
 
         void        set_svg_source(std::string source) override;
         std::string dump_get_name() override;
